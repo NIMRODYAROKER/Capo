@@ -41,10 +41,26 @@
     }
     // songs that got another song's name by mistake (paste bug): bring back the real name from the list
     const SEED = window.CAPO_SEED || []; let renamed = false;
+    const words = x => x && x.song ? E.lettersOnly(x.song.blocks.flat().map(r => r.lyric || '').join(' ')) : '';
     db.songs.forEach(x => {
       const own = x.url && SEED.find(z => z.url === x.url);
       if (!own || x.title === own.title) return;
+      const lw = words(x); if (lw && lw.includes(E.lettersOnly(x.title)) && !lw.includes(E.lettersOnly(own.title))) return;
       if (SEED.some(z => z.url !== x.url && z.title === x.title)) { x.title = own.title; x.artist = own.artist; renamed = true; }
+    });
+    // two songs with the same name: the one whose lyrics don't have its name gets the name found in its lyrics
+    db.songs.forEach(x => {
+      if (!x.song || !x.title || !db.songs.some(y => y !== x && y.title === x.title)) return;
+      const lw = words(x); if (!lw || lw.includes(E.lettersOnly(x.title))) return;
+      const pool = SEED.concat(db.songs.filter(y => y.song && !y.url));
+      const hit = pool.filter(z => z.title && E.lettersOnly(z.title).length >= 5 && lw.includes(E.lettersOnly(z.title)))
+        .sort((a, b) => b.title.length - a.title.length)[0];
+      if (hit && hit.title !== x.title) {
+        const same = SEED.find(z => z.title === hit.title);
+        x.title = hit.title; x.artist = hit.artist || '';
+        if (same) { x.url = same.url; x.site = same.site; db.songs = db.songs.filter(y => y === x || y.url !== same.url || y.song); }
+        renamed = true;
+      }
     });
     if (renamed) save();
     // known line layouts for songs already saved on the phone (words per line only, no lyrics stored here)
@@ -467,7 +483,11 @@
       if (known) meta = { title: known.title, artist: known.artist || '' };
     }
     if (meta.title && !meta.artist) { const k = E.lettersOnly(meta.title); const kn = (window.CAPO_SEED || []).find(x => E.lettersOnly(x.title) === k); if (kn) meta = { title: meta.title, artist: kn.artist }; }
-    if (s && meta.title) { s.title = meta.title; if (meta.artist) s.artist = meta.artist; }
+    // an existing song keeps its name: only a song without a real name gets one, and only from the copied page itself
+    const pageMeta = (song.meta && song.meta.title) || E.detectMeta(text);
+    if (s && pageMeta && (s.title === 'שיר חדש' || !s.title) && !(s.url && (window.CAPO_SEED || []).some(z => z.url === s.url))) { s.title = meta.title; if (meta.artist) s.artist = meta.artist; }
+    // a new song that's already on the list without chords: fill that one instead of making a second copy
+    if (!s && meta.title) s = db.songs.find(x => !x.song && x.title === meta.title) || null;
     if (!s) {
       let title = meta.title || '', artist = meta.artist || '';
       if (!title && ctx.query) {
