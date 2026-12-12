@@ -501,7 +501,7 @@
       });
       if (!ly.some(e => !hasChords(e))) return;
       const keys = ly.map(e => lettersOnly(e.lyric));
-      let best = null, bs = -1;
+      let best = null, bs = -Infinity;
       fullB.forEach(sb => {
         if (sb === b) return;
         const sl = lyricEntries(sb);
