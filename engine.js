@@ -484,6 +484,35 @@
         });
       });
     });
+    // rule 3: lines still without chords take them from the same line in a matching block (shared lines first), or a line they start like
+    const scaled = (s, e) => {
+      const sLen = Math.max(s.lyric.length, 1), tLen = e.lyric.length; let last = -2;
+      return s.chords.map(c => { let col = snapToWord(e.lyric, Math.round(c.col * tLen / sLen)); if (col <= last) col = last + 1; last = col; return { c: c.c, col, f: true }; });
+    };
+    const fullB = song.blocks.filter(b => { const l = lyricEntries(b); return l.length && l.every(hasChords); });
+    song.blocks.forEach(b => {
+      const ly = lyricEntries(b);
+      if (!ly.some(e => !hasChords(e))) return;
+      ly.forEach(e => {
+        if (hasChords(e)) return;
+        const k = lettersOnly(e.lyric); if (k.length < 4) return;
+        const src = all.find(x => lettersOnly(x.lyric).startsWith(k) || k.startsWith(lettersOnly(x.lyric)) && lettersOnly(x.lyric).length >= 8);
+        if (src) e.chords = src.chords.filter(c => c.col < e.lyric.length + 2).map(c => ({ c: c.c, col: Math.min(c.col, Math.max(0, e.lyric.length - 1)), f: true }));
+      });
+      if (!ly.some(e => !hasChords(e))) return;
+      const keys = ly.map(e => lettersOnly(e.lyric));
+      let best = null, bs = -1;
+      fullB.forEach(sb => {
+        if (sb === b) return;
+        const sl = lyricEntries(sb);
+        let sc = 0; keys.forEach((k, n) => { if (sl[n] && lettersOnly(sl[n].lyric) === k) sc++; });
+        const score = sc * 100 - Math.abs(sl.length - ly.length);
+        if (score > bs) { bs = score; best = sb; }
+      });
+      if (!best) return;
+      const sl = lyricEntries(best);
+      ly.forEach((e, n) => { if (!hasChords(e)) e.chords = scaled(sl[n % sl.length], e); });
+    });
   }
 
   function snapToWord(text, col) {
@@ -637,6 +666,15 @@
         const p = b[i - 1], n = b[i + 1];
         if (p && !isRowE(p) && p.lyric) { b[i - 1] = joinLines(p, e); b.splice(i, 1); i -= 2; if (i < -1) i = -1; continue; }
         if (n && !isRowE(n) && n.lyric) { b[i] = joinLines(e, n); b.splice(i + 1, 1); i--; continue; }
+      }
+      return b;
+    });
+    // a short piece (1-2 words) with no chords right after a line with chords belongs to that line
+    blocks = blocks.map(b => {
+      for (let i = 1; i < b.length; i++) {
+        const e = b[i], p = b[i - 1];
+        if (isRowE(e) || !e.lyric || e.chords.length || e.lyric.trim().split(/\s+/).length > 2 || isRowE(p) || !p.lyric || !p.chords.length) continue;
+        b[i - 1] = joinLines(p, e); b.splice(i, 1); i--;
       }
       return b;
     });
