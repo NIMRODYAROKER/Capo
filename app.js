@@ -80,7 +80,129 @@
     db.songs.forEach(x => { if (x.song && E.isWordPerLine(x.song)) { x.song = E.repair(x.song); fixed = true; } });
     if (fixed) save();
   }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('לא הצלחתי לשמור בטלפון'); } }
+  function save(noSync) { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('לא הצלחתי לשמור בטלפון'); } if (!noSync) schedulePush(); }
+
+  /* ---------- user + cloud sync (songs also saved on the server) ---------- */
+  const API = 'https://capo.nimrodyaroker.workers.dev', AKEY = 'capo.auth', SKEY = 'capo.sync';
+  function getAuth() { try { const a = JSON.parse(localStorage.getItem(AKEY)); return a && a.token ? a : null; } catch (e) { return null; } }
+  function setAuth(a) { if (a) localStorage.setItem(AKEY, JSON.stringify(a)); else localStorage.removeItem(AKEY); }
+  function syncMap() { try { return JSON.parse(localStorage.getItem(SKEY)) || {}; } catch (e) { return {}; } }
+  function setSyncMap(m) { try { localStorage.setItem(SKEY, JSON.stringify(m)); } catch (e) { } }
+  function strip(s) { const o = Object.assign({}, s); delete o.u; delete o.id; return o; }
+  function hashOf(o) { const t = JSON.stringify(o); let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + '.' + t.length; }
+  const songHash = s => hashOf(strip(s));
+  async function api(method, path, body) {
+    const a = getAuth(); const h = { 'content-type': 'application/json' };
+    if (a) h.authorization = 'Bearer ' + a.token;
+    const r = await fetch(API + path, { method, headers: h, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
+    let d = null; try { d = await r.json(); } catch (e) { }
+    if (r.status === 401 && a && path !== '/login') { setAuth(null); showLogin(); }
+    if (!r.ok) { const e = new Error((d && d.error) || 'net'); e.status = r.status; throw e; }
+    return d;
+  }
+  let syncing = false, again = false, pushT = 0;
+  function schedulePush() { if (!getAuth()) return; clearTimeout(pushT); pushT = setTimeout(() => sync(false), 1500); }
+  function replaceSong(mine, data, id, u) { Object.keys(mine).forEach(k => delete mine[k]); Object.assign(mine, data, { id, u }); }
+  async function pull() {
+    const r = await api('GET', '/songs');
+    const S = syncMap(), srv = new Set(r.songs.map(x => x.id));
+    let changed = false;
+    r.songs.forEach(x => {
+      let mine = db.songs.find(s => s.id === x.id);
+      if (x.del) {
+        if (mine && (!S[x.id] || S[x.id] === songHash(mine))) { db.songs = db.songs.filter(s => s !== mine); if (cur === mine) goHome(); changed = true; }
+        delete S[x.id]; return;
+      }
+      if (!x.data) return;
+      const sh = hashOf(x.data);
+      if (!mine) {
+        // the same song saved on this phone before signing in (other id)
+        mine = db.songs.find(s => !S[s.id] && !srv.has(s.id) && sameSong(s, x.data));
+        if (mine) {
+          const keepLocal = mine.song && (!x.data.song || (mine.t || 0) > (x.data.t || 0));
+          if (keepLocal) { mine.id = x.id; mine.u = 0; }
+          else { replaceSong(mine, x.data, x.id, x.u); S[x.id] = sh; }
+        } else { db.songs.push(Object.assign({}, x.data, { id: x.id, u: x.u })); S[x.id] = sh; }
+        changed = true; return;
+      }
+      const lh = songHash(mine);
+      if (lh === sh) { S[x.id] = sh; mine.u = Math.max(mine.u || 0, x.u); return; }
+      if (S[x.id] === lh || x.u > (mine.u || 0)) { replaceSong(mine, x.data, x.id, x.u); S[x.id] = sh; changed = true; }
+    });
+    setSyncMap(S);
+    if (changed) { save(true); if (cur) { const c = db.songs.find(s => s.id === cur.id); if (c) { cur = c; renderSong(); } } else renderHome(); }
+  }
+  async function push() {
+    const S = syncMap(), ids = new Set(), changes = [], hs = {};
+    db.songs.forEach(s => {
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(String(s.id))) s.id = uid();
+      ids.add(s.id); const h = songHash(s);
+      if (S[s.id] !== h) { s.u = Date.now(); hs[s.id] = h; changes.push({ id: s.id, u: s.u, data: strip(s) }); }
+    });
+    Object.keys(S).forEach(id => { if (!ids.has(id)) changes.push({ id, u: Date.now(), del: true }); });
+    if (!changes.length) return;
+    save(true);
+    for (let i = 0; i < changes.length; i += 200) {
+      const part = changes.slice(i, i + 200);
+      await api('POST', '/songs', { changes: part });
+      part.forEach(c => { if (c.del) delete S[c.id]; else S[c.id] = hs[c.id]; });
+      setSyncMap(S);
+    }
+  }
+  async function sync(doPull) {
+    if (!getAuth()) return;
+    if (syncing) { again = true; return; }
+    syncing = true;
+    try { if (doPull) await pull(); await push(); }
+    catch (e) { if (e.status === 401) return; }
+    finally { syncing = false; if (again) { again = false; setTimeout(() => sync(false), 500); } }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(true); });
+
+  /* login screen */
+  function showLogin() {
+    if ($('#login')) return;
+    const el = document.createElement('div'); el.id = 'login'; el.className = 'login';
+    el.innerHTML = `<div class="lg-card">
+      <div class="mark"><svg viewBox="0 0 32 32" fill="none" stroke="#2a160a" stroke-width="2.4" stroke-linecap="round"><path d="M9 4v24M14 4v24M19 4v24M24 4v24" stroke-opacity=".45" stroke-width="1.6"/><rect x="5" y="11.5" width="22" height="7" rx="3.5" fill="#2a160a" stroke="none"/><circle cx="23" cy="15" r="1.6" fill="#ffcf7a" stroke="none"/></svg></div>
+      <h2 id="lgT">כניסה ל־Capo</h2>
+      <p class="lg-sub" id="lgS">השירים שלך נשמרים גם בענן, ומופיעים בכל מכשיר שתיכנס ממנו.</p>
+      <form id="lgF" autocomplete="on">
+        <label class="field"><input id="lgN" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="שם משתמש" required></label>
+        <label class="field"><input id="lgP" name="password" type="password" autocomplete="current-password" placeholder="סיסמה" required></label>
+        <p class="lg-err" id="lgE"></p>
+        <button class="btn pri" id="lgB" type="submit">כניסה</button>
+      </form></div>`;
+    document.body.appendChild(el);
+    let mode = 'login';
+    api('GET', '/status').then(s => {
+      if (s.canRegister) {
+        mode = 'register';
+        $('#lgT').textContent = 'יצירת משתמש';
+        $('#lgS').textContent = 'בוחרים שם משתמש וסיסמה (לפחות 8 תווים). השירים שכבר בטלפון יעלו לבד.';
+        $('#lgB').textContent = 'יצירת משתמש';
+        $('#lgP').autocomplete = 'new-password';
+      }
+    }).catch(() => { });
+    $('#lgF').onsubmit = async e => {
+      e.preventDefault();
+      const name = $('#lgN').value.trim(), password = $('#lgP').value, E1 = $('#lgE'), B = $('#lgB');
+      E1.textContent = '';
+      if (mode === 'register' && password.length < 8) { E1.textContent = 'הסיסמה צריכה להיות לפחות 8 תווים'; return; }
+      B.disabled = true; B.style.opacity = '.6';
+      try {
+        const r = await api('POST', mode === 'register' ? '/register' : '/login', { name, password });
+        setAuth({ token: r.token, name: r.name });
+        el.classList.add('out'); setTimeout(() => el.remove(), 450);
+        toast(mode === 'register' ? 'המשתמש נוצר. השירים עולים לענן' : 'נכנסת. השירים מסתנכרנים', 3000);
+        sync(true);
+      } catch (x) {
+        const m = { wrong: 'שם המשתמש או הסיסמה לא נכונים', too_many: 'יותר מדי ניסיונות. נסה שוב בעוד רבע שעה', bad_name: 'שם משתמש: 3 עד 30 אותיות או מספרים, בלי רווחים', bad_password: 'הסיסמה צריכה להיות 8 עד 128 תווים', closed: 'כבר יש משתמש. היכנס איתו' };
+        E1.textContent = m[x.message] || 'אין חיבור לשרת. בדוק אינטרנט ונסה שוב';
+        if (x.message === 'closed') location.reload();
+      } finally { B.disabled = false; B.style.opacity = ''; }
+    };
+  }
   function getPending() { try { const p = JSON.parse(localStorage.getItem(PKEY)); return p && Date.now() - p.t < 3 * 3600e3 ? p : null; } catch (e) { return null; } }
   function setPending(p) { if (p) localStorage.setItem(PKEY, JSON.stringify(Object.assign({ t: Date.now() }, p))); else localStorage.removeItem(PKEY); }
 
@@ -568,6 +690,7 @@
   });
 
   load(); renderHome();
+  if (getAuth()) sync(true); else showLogin();
   if ('serviceWorker' in navigator) {
     const hadSW = !!navigator.serviceWorker.controller; let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW && !reloaded) { reloaded = true; location.reload(); } });
