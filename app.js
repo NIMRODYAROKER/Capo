@@ -309,7 +309,7 @@
   function handleText(text, ctx, html) {
     let song = null;
     const st0 = html ? E.fromHtml(html) : null;
-    if (st0) { song = E.clean(st0.text, { capo: st0.capo, origChords: st0.origChords }); if (!song.blocks.length) song = null; }
+    if (st0) { song = E.clean(st0.text, { capo: st0.capo, origChords: st0.origChords }); if (!song.blocks.length) song = null; else if (st0.meta) song.meta = st0.meta; }
     if (!song) {
       if (!text || !text.trim()) { toast('אין טקסט להדביק'); return; }
       song = E.clean(text);
@@ -317,7 +317,14 @@
     }
     if (!song.blocks.length) { toast('לא מצאתי אקורדים בטקסט. נסה להעתיק שוב את כל השיר', 3600); return; }
     let s = ctx.songId ? db.songs.find(x => x.id === ctx.songId) : null;
-    const meta = song.meta || {};
+    // the real song name: from the copied page, else a known song that matches the search
+    let meta = (song.meta && song.meta.title) ? song.meta : (E.detectMeta(text) || {});
+    if (!meta.title && ctx.query) {
+      const q = E.lettersOnly(ctx.query.split(/\s+[-–]\s+/)[0]);
+      const known = q.length >= 3 && (window.CAPO_SEED || []).concat(db.songs).find(x => x.title && E.lettersOnly(x.title).startsWith(q) && x.title !== 'שיר חדש');
+      if (known) meta = { title: known.title, artist: known.artist || '' };
+    }
+    if (s && meta.title) { s.title = meta.title; if (meta.artist) s.artist = meta.artist; }
     if (!s) {
       let title = meta.title || '', artist = meta.artist || '';
       if (!title && ctx.query) {
