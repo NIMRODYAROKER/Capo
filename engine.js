@@ -288,6 +288,7 @@
       });
       const text = cells.map(c => c.textContent.trim()).join(' ');
       words.forEach(o => { if (/^[|\s]+$/.test(o.w)) o.w = ''; });
+      if (!words.some(o => o.w) && !out.some(l => /\p{L}{2,}/u.test(l) && !isChordLine(l))) return; // chord list above the song
       if (!words.some(o => o.w) && words.some(o => o.ch.length || (o.tail || []).length)) {
         const row = words.flatMap(o => o.ch.concat(o.tail || []));
         out.push((/\|/.test(text) ? '| ' : '') + row.join(' | ') + (/\|/.test(text) ? ' |' : ''));
