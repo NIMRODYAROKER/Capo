@@ -264,12 +264,27 @@
         <span class="rt"><b>${esc(s.title || 'שיר בלי שם')}</b><span>${esc(s.artist || '')}</span></span>
         <span class="tag">${s.song ? 'שמור' : esc(siteOf(s))}</span></button>`;
     };
-    const list = db.songs.slice().sort((a, b) => rank(b) - rank(a));
+    let list = db.songs.slice().sort((a, b) => rank(b) - rank(a));
+    const fq = norm(findQ);
+    if (fq) list = list.filter(s => norm((s.title || '') + ' ' + (s.artist || '')).includes(fq));
     if (list.length) h = `<div class="list">${list.map(row).join('')}</div>`;
+    else if (fq && db.songs.length) h = `<div class="nores">לא מצאתי שיר כזה בשירים שלך</div>`;
     if (!db.songs.length) h = `<div class="empty"><h3>עוד אין שירים</h3><p>לחץ על הפלוס למטה כדי להוסיף את השיר הראשון.</p></div>`;
     $('#lists').innerHTML = h;
   }
   $('#lists').addEventListener('click', e => { const b = e.target.closest('.row'); if (b) openSong(b.dataset.id); });
+
+  /* ---------- search my songs ---------- */
+  let findQ = '';
+  function norm(t) { return String(t).toLowerCase().replace(/[\u0591-\u05C7'"׳״\-.,]/g, '').replace(/\s+/g, ' ').trim(); }
+  function closeFind() { findQ = ''; $('#findQ').value = ''; $('#findQ').blur(); $('#find').classList.remove('on'); $('#findBtn').classList.remove('on'); renderHome(); }
+  $('#findBtn').onclick = () => {
+    if ($('#find').classList.contains('on')) { closeFind(); return; }
+    $('#find').classList.add('on'); $('#findBtn').classList.add('on'); $('#findQ').focus();
+  };
+  $('#findQ').addEventListener('input', () => { findQ = $('#findQ').value; renderHome(); });
+  $('#findQ').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#findQ').blur(); } });
+  $('#findX').onclick = closeFind;
 
   /* ---------- navigation ---------- */
   let cur = null, steps = 0;
@@ -472,6 +487,20 @@
     sh.addEventListener('touchstart', e => { if (sh.scrollTop <= 0 && !e.target.closest('.wheel')) y0 = e.touches[0].clientY; }, { passive: true });
     sh.addEventListener('touchmove', e => { if (y0 === null) return; const dy = e.touches[0].clientY - y0; if (dy > 0) { sh.style.transition = 'none'; sh.style.transform = `translateY(${dy}px)`; } }, { passive: true });
     sh.addEventListener('touchend', e => { if (y0 === null) return; const dy = e.changedTouches[0].clientY - y0; sh.style.transition = ''; sh.style.transform = ''; y0 = null; if (dy > 110) closeSheet(); });
+    // the touch was cut off (leaving the app, control center, a call): put the sheet back in place
+    const reset = () => { y0 = null; sh.style.transition = ''; sh.style.transform = ''; };
+    sh.addEventListener('touchcancel', reset);
+    const fixView = () => {
+      reset();
+      // the keyboard was open when leaving: iPhone can leave the page shifted up and taps land in the wrong place
+      if (window.scrollY || document.documentElement.scrollTop) window.scrollTo(0, 0);
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') { reset(); const a = document.activeElement; if (a && a.blur && /INPUT|TEXTAREA/.test(a.tagName)) a.blur(); }
+      else { fixView(); setTimeout(fixView, 350); }
+    });
+    window.addEventListener('pageshow', fixView);
+    window.addEventListener('focus', () => setTimeout(fixView, 50));
   })();
 
   /* add song */
