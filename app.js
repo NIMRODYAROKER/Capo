@@ -75,6 +75,15 @@
       if (s2) { x.song = s2; x.fixes = (x.fixes || []).concat(L.id); laid = true; }
     });
     if (laid) save();
+    // songs saved by older versions with guitar-tab lines, notes or labels left in: remove them (chords stay as they are)
+    let tidied = false;
+    db.songs.forEach(x => {
+      if (!x.song || (x.fixes || []).includes('tidy-1')) return;
+      const s2 = E.tidy(x.song);
+      if (s2) { x.song = s2; tidied = true; }
+      x.fixes = (x.fixes || []).concat('tidy-1');
+    });
+    if (tidied) save();
     // songs saved before the line fix (one word per line): rebuild them
     let fixed = false;
     db.songs.forEach(x => { if (x.song && E.isWordPerLine(x.song)) { x.song = E.repair(x.song); fixed = true; } });

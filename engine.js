@@ -358,14 +358,18 @@
   }
   /* Tab4U: rows of <td class="chords"> and <td class="song">, read in order (a one-word lyric line fooled the generic reader) */
   function fromTab4uRows(doc) {
-    const tds = [...doc.querySelectorAll('td')].filter(td => /(^|\s)(chords|song)(\s|$)/.test(td.getAttribute('class') || ''));
-    if (tds.filter(td => /(^|\s)chords(\s|$)/.test(td.getAttribute('class'))).length < 2 || !tds.some(td => /(^|\s)song(\s|$)/.test(td.getAttribute('class')))) return null;
+    // Hebrew songs use class "chords", English songs "chords_en"
+    const isCh = td => /(^|\s)chords(_[a-z]+)?(\s|$)/.test(td.getAttribute('class') || '');
+    const isSo = td => /(^|\s)song(\s|$)/.test(td.getAttribute('class') || '');
+    const tds = [...doc.querySelectorAll('td')].filter(td => isCh(td) || isSo(td));
+    if (tds.filter(isCh).length < 2 || !tds.some(isSo)) return null;
     const out = []; let prevTable = null;
     const gap = () => { if (out.length && out[out.length - 1] !== '') out.push(''); };
     tds.forEach(td => {
       const t = td.closest('table'); if (prevTable && t !== prevTable) gap(); prevTable = t;
       const s = td.textContent.replace(/\u00a0/g, ' ').replace(/[\t\r\n]+/g, '').replace(/\s+$/, '');
       if (td.querySelector('.titLine')) { gap(); out.push(s.trim()); return; }
+      if (!s.trim()) return; // an empty spacer row is not a gap between verses
       out.push(s);
     });
     if (!out.some(l => l.trim())) return null;
@@ -551,6 +555,31 @@
     return s2.blocks.length ? s2 : song;
   }
 
+  /* tidy a saved song: drop guitar-tab lines, notes and labels that older versions kept (only removes, never changes chords) */
+  function isTabLine(t) { return /^[a-gA-G]\s*\|[-\d|hpbrsx\/\\~().*\s]*$/.test(t) && /-{3,}/.test(t); }
+  function isNoteLine(t) { return /^(note|notes|הערה)\s*:/i.test(t) || /https?:|www\.|©/i.test(t) || BRACKET.test(t); }
+  function tidy(song) {
+    let changed = false;
+    const blocks = [];
+    song.blocks.forEach(b => {
+      let dropped = false, heavy = false;
+      const keep = b.filter(e => {
+        const t = e.lyric ? e.lyric.trim() : '';
+        if (t && (isTabLine(t) || isNoteLine(t))) { dropped = true; if (!BRACKET.test(t)) heavy = true; return false; }
+        return true;
+      });
+      if (dropped) changed = true;
+      dropped = heavy; // a removed label alone doesn't make the rest of the block suspect
+      // a block that held tab or notes and has no chords left is all explanation: drop it
+      if (dropped && !keep.some(e => e.chords.some(c => !c.f) && (e.lyric || e.row))) return;
+      // chord-diagram names (Em* Cmaj7*) on a row of their own above the tab
+      if (dropped && keep.length && keep.every(e => !e.lyric && e.chords.every(c => /\*$/.test(c.c)))) return;
+      if (keep.length) blocks.push(keep);
+    });
+    if (!changed) return null;
+    return Object.assign({}, song, { blocks });
+  }
+
   /* rebuild a saved song's lines from a known layout (words per line; "+" = chords after the last word belong to this line; "b" = gap) */
   function songTokens(song) {
     const out = [];
@@ -648,6 +677,6 @@
     return s2.blocks.length ? s2 : null;
   }
 
-  const api = { detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
+  const api = { tidy, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
   if (typeof module !== 'undefined') module.exports = api; else root.CapoEngine = api;
 })(this);
