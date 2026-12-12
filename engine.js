@@ -609,7 +609,7 @@
         for (let i = 0; i < b.length; i++) {
           const e = b[i]; if (!isRowE(e) || e.chords.length !== 1) continue;
           const p = b[i - 1], n = b[i + 1];
-          if (p && isRowE(p) && p.chords.length < 8) { p.chords.push({ c: e.chords[0].c, col: p.chords.length, f: e.chords[0].f }); b.splice(i, 1); changed = true; break; }
+          if (p && isRowE(p)) { p.chords.push({ c: e.chords[0].c, col: p.chords.length, f: e.chords[0].f }); b.splice(i, 1); changed = true; break; }
           if (n && isRowE(n) && n.chords.length < 8) { n.chords.unshift({ c: e.chords[0].c, col: 0, f: e.chords[0].f }); n.chords.forEach((c, k) => c.col = k); b.splice(i, 1); changed = true; break; }
           if (p && p.lyric) { p.chords.push({ c: e.chords[0].c, col: tailCol(p), f: e.chords[0].f }); b.splice(i, 1); changed = true; break; }
           if (n && n.lyric && !n.chords.some(c => c.col < e.chords[0].c.length + 1)) { n.chords.unshift({ c: e.chords[0].c, col: 0, f: e.chords[0].f }); b.splice(i, 1); changed = true; break; }
@@ -640,6 +640,38 @@
       }
       return b;
     });
+    // a word whose line above is a chord row: the row's chords go after the line before it, then the word joins it
+    blocks = blocks.map(b => {
+      for (let i = 2; i < b.length; i++) {
+        const e = b[i], r = b[i - 1], p = b[i - 2];
+        if (isRowE(e) || !e.lyric || /\s/.test(e.lyric.trim()) || !isRowE(r) || isRowE(p) || !p.lyric) continue;
+        r.chords.forEach(c => p.chords.push({ c: c.c, col: tailCol(p), f: c.f }));
+        b[i - 2] = joinLines(p, e); b.splice(i - 1, 2); i -= 2;
+      }
+      return b;
+    });
+    // a block that is one word alone: sung over the chord row above it, or joins the last line above
+    const single = b => b.length === 1 && !isRowE(b[0]) && b[0].lyric && !/\s/.test(b[0].lyric.trim());
+    const b3 = [];
+    blocks.forEach(b => {
+      if (single(b) && b3.length) {
+        const prev = b3[b3.length - 1], last = prev[prev.length - 1];
+        if (isRowE(last)) {
+          let col = 0; const ch = b[0].chords.slice();
+          last.chords.forEach(c => { ch.push({ c: c.c, col, f: c.f }); col += c.c.length + 1; });
+          prev[prev.length - 1] = { chords: ch.sort((x, y) => x.col - y.col), lyric: b[0].lyric.trim() };
+        } else prev[prev.length - 1] = joinLines(last, b[0]);
+        while (b3.length > 1 && single(b3[b3.length - 1])) {
+          const pb = b3[b3.length - 2], pl = pb[pb.length - 1];
+          if (isRowE(pl) || !pl.lyric) break;
+          pb[pb.length - 1] = joinLines(pl, b3.pop()[0]);
+        }
+        return;
+      }
+      b3.push(b);
+    });
+    blocks = b3;
+    blocks.forEach(b => b.forEach(e => { if (e.lyric) e.lyric = e.lyric.replace(/\.{4,}/g, '...'); }));
     song.blocks = blocks.filter(b => b.length);
     return song;
   }
