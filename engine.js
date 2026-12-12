@@ -4,9 +4,9 @@
   const SEP = /^(\||\|\||-+|–|—|\/|\.+|:|x\d|X\d|\(x\d\)|\(X\d\)|×\d|\d+x|%|,|\(|\))$/;
   const LABEL = /^(\[?[^\s\]]{0,14}[:\]]|intro:?|outro:?|פתיחה:?|סיום:?|מעבר:?|פזמון:?|בית:?|ברידג'?:?|אינטרו:?|chorus:?|verse:?|bridge:?)$/i;
   const SECTION = /^\s*[\[(]?\s*(intro|verse|chorus|pre-?chorus|bridge|outro|interlude|solo|instrumental|hook|refrain|coda|ending|פתיחה|בית|פזמון|מעבר|גשר|סיום|סולו|אינטרו|ברידג'|קודה|פרי ?פזמון)\s*\d*\s*[\])]?\s*:?\s*(x\s?\d)?\s*$/i;
-  const JUNK_STRONG = ['גלילה אוטומטית', 'שנה טון', 'החלף טון', 'טון:', 'מועדפים', 'הוסף ל', 'צפיות', 'דירוג', 'נכתב ע', 'עודכן', 'תגובות', 'נוסף ע', 'מילים:', 'מילים ולחן', 'לחן:', 'ביצוע:', 'אלבום:', 'עיבוד:', 'קאפו', 'גרסה קלה', 'גרסה מקורית', 'גרסאות', 'וידאו', 'ווידאו', 'שירים נוספים', 'איך השיר', 'דיווח על טעות', 'אולי תאהבו', 'נגן האקורדים', 'טון נוח', 'למקור', 'הסר פרסומות', 'כל השירים', 'עוד שירים', 'הרשמה', 'התחבר', 'פרסומת', 'כל הזכויות', 'זכויות יוצרים', 'טאב4יו', 'נגנו', 'אקורדים', 'טאבים', 'לימוד נגינה', 'מצב לילה', 'גודל גופן', 'אפליקציה',
+  const JUNK_STRONG = ['גלילה אוטומטית', 'שנה טון', 'החלף טון', 'טון:', 'מועדפים', 'הוסף ל', 'צפיות', 'דירוג', 'נכתב ע', 'עודכן', 'תגובות', 'נוסף ע', 'מילים:', 'מילים ולחן', 'לחן:', 'ביצוע:', 'אלבום:', 'עיבוד:', 'קאפו', 'גרסה קלה', 'גרסה מקורית', 'גרסאות', 'וידאו', 'ווידאו', 'שירים נוספים', 'איך השיר', 'דיווח על טעות', 'אולי תאהבו', 'נגן האקורדים', 'טון נוח', 'למקור', 'הסר פרסומות', 'כל השירים', 'עוד שירים', 'הרשמה', 'פרסומת', 'כל הזכויות', 'זכויות יוצרים', 'טאב4יו', 'נגנו', 'אקורדים', 'טאבים', 'לימוד נגינה', 'מצב לילה', 'גודל גופן', 'אפליקציה',
     'tab4u', 'nagnu', 'negina', 'ultimate guitar', 'ultimate-guitar', 'capo', 'tuning', 'difficulty', 'key:', 'author', 'chords by', 'tab by', 'transpose', 'autoscroll', 'auto scroll', 'font size', 'rating', 'views', 'favorites', 'strumming', 'chords:', 'chord diagrams', 'copyright', 'all rights', 'last update', 'simplify', 'spotify', 'youtube', 'play along', 'advertisement', 'more versions', 'e a d g b e', 'bpm', 'official'];
-  const JUNK_WEAK = ['גלילה', 'הגדל', 'הקטן', 'הדפס', 'הדפסה', 'שתף', 'שיתוף', 'תגובה', 'סולם', 'קליפ', 'אמנים', 'אומנים', 'כניסה', 'חיפוש', 'דווח', 'דיווח', 'נגינה', 'הצג', 'הסתר', 'אצבעות', 'מקצב', 'פריטה', 'הורד', 'עבור ל', 'שירים של',
+  const JUNK_WEAK = ['גלילה', 'הגדל', 'הקטן', 'הדפס', 'הדפסה', 'שתף', 'שיתוף', 'תגובה', 'סולם', 'קליפ', 'אמנים', 'אומנים', 'כניסה', 'התחבר', 'התחברות', 'חיפוש', 'דווח', 'דיווח', 'נגינה', 'הצג', 'הסתר', 'אצבעות', 'מקצב', 'פריטה', 'הורד', 'עבור ל', 'שירים של',
     'print', 'report', 'tabs', 'pro', 'download', 'sign up', 'log in', 'login', 'comments', 'edit', 'save', 'share', 'speed', 'listen', 'related', 'standard', 'chords', 'tab', 'ukulele', 'guitar', 'piano', 'video'];
 
   function norm(s) { return (s || '').replace(/ /g, ' ').replace(/[‎‏‪-‮⁦-⁩]/g, '').replace(/\t/g, '    ').replace(/\s+$/, ''); }
@@ -57,7 +57,8 @@
       const m = ne[i].match(/^אקורדים\s+לשיר\s*(.*)$/);
       if (!m || (m[1] && /\s(של|-|–)\s/.test(m[1]))) continue;
       const title = (m[1] || ne[i + 1] || '').trim();
-      const nxt = m[1] ? ne[i + 1] : ne[i + 2];
+      let nxt = m[1] ? ne[i + 1] : ne[i + 2];
+      if (nxt) nxt = nxt.replace(/^[-–]\s*/, '');
       if (!title || title.length > 50 || isChordLine(title)) continue;
       const artist = nxt && nxt.length <= 40 && !isJunk(nxt) && !isChordLine(nxt) && !/[:|]/.test(nxt) ? nxt : '';
       return { title, artist };
@@ -321,6 +322,7 @@
     lines.forEach(line => {
       const segs = [];
       [...line.children].forEach(k => {
+        if (isPh(k) || isCl(k)) segs.push({ c: '', t: ' ', head: false }); // a new word starts
         (isCl(k) ? [...k.children].filter(isPh) : isPh(k) ? [k] : []).forEach(ph => {
           const chEl = [...ph.children].find(x => C(x, /(^|\s)chord(\s|$)/));
           const lyEl = [...ph.children].find(x => C(x, /(^|\s)lyric(\s|$)/));
@@ -342,6 +344,7 @@
       });
       lyric = lyric.trimEnd();
       if (!lyric.trim()) return;
+      if (/^ +/.test(lyric)) { const n = lyric.match(/^ +/)[0].length; lyric = lyric.slice(n); cl = cl.slice(Math.min(n, cl.match(/^ */)[0].length)); }
       if (cl) out.push(cl); out.push(lyric);
     });
     while (out.length && out[0] === '') out.shift();
