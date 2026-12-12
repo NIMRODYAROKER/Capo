@@ -1,0 +1,363 @@
+(function () {
+  'use strict';
+  const E = window.CapoEngine;
+  const $ = s => document.querySelector(s);
+  const KEY = 'capo.v1', PKEY = 'capo.pending';
+
+  /* ---------- icons ---------- */
+  const IC = {
+    note: '<svg class="i" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
+    link: '<svg class="i" viewBox="0 0 24 24"><path d="M10 14a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1"/><path d="M14 10a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1"/></svg>',
+    ext: '<svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></svg>',
+    search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+    paste: '<svg class="i" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="3"/><path d="M9 4.5V3h6v1.5M9 11h6M9 15h4"/></svg>',
+    copy: '<svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>',
+    edit: '<svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>',
+    trash: '<svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+    share: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 002 2h10a2 2 0 002-2v-6"/></svg>',
+    play: '<path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none"/>',
+    pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>'
+  };
+  const SITES = [
+    { id: 'Tab4U', name: 'Tab4U', color: '#f4a641', url: q => 'https://www.tab4u.com/resultsSimple?tab=songs&q=' + enc(q) },
+    { id: 'נגנו', name: 'נגנו', color: '#7fd6c4', url: q => 'https://www.google.com/search?q=' + enc('site:nagnu.co.il ' + q + ' אקורדים') },
+    { id: 'נגינה', name: 'נגינה', color: '#e07a9a', url: q => 'https://www.google.com/search?q=' + enc('site:negina.co.il ' + q) },
+    { id: 'Ultimate Guitar', name: 'Ultimate', color: '#ffd36b', url: q => 'https://www.ultimate-guitar.com/search.php?search_type=title&value=' + enc(q) }
+  ];
+  function enc(s) { return encodeURIComponent(s.trim()); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+  /* ---------- storage (only on this phone) ---------- */
+  let db;
+  function load() {
+    try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { db = null; }
+    if (!db) db = { songs: [], removed: [], seeded: false, font: 19, speed: 3 };
+    if (!db.seeded) {
+      (window.CAPO_SEED || []).forEach(s => {
+        if (!db.songs.some(x => x.url === s.url)) db.songs.push({ id: uid(), title: s.title, artist: s.artist, site: s.site, url: s.url, song: null, t: 0 });
+      });
+      db.seeded = true; save();
+    }
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('לא הצלחתי לשמור בטלפון'); } }
+  function getPending() { try { const p = JSON.parse(localStorage.getItem(PKEY)); return p && Date.now() - p.t < 3 * 3600e3 ? p : null; } catch (e) { return null; } }
+  function setPending(p) { if (p) localStorage.setItem(PKEY, JSON.stringify(Object.assign({ t: Date.now() }, p))); else localStorage.removeItem(PKEY); }
+
+  /* ---------- background ---------- */
+  (function bg() {
+    const g = $('#strings'); let h = '';
+    const xs = [70, 118, 166, 214, 262, 310];
+    xs.forEach((x, i) => {
+      const w = 0.8 + i * 0.35, a = 2.2 + i * 0.6, d = (3.4 + i * 0.7).toFixed(1);
+      const p0 = `M${x} -120 Q${x} 400 ${x} 920`, p1 = `M${x} -120 Q${x + a} 400 ${x} 920`, p2 = `M${x} -120 Q${x - a} 400 ${x} 920`;
+      h += `<path d="${p0}" stroke-width="${w}"><animate attributeName="d" values="${p0};${p1};${p0};${p2};${p0}" dur="${d}s" repeatCount="indefinite"/></path>`;
+    });
+    g.innerHTML = h;
+    const dust = $('#dust');
+    for (let i = 0; i < 16; i++) {
+      const s = document.createElement('i'); s.className = 'dust';
+      s.style.left = Math.random() * 100 + '%'; s.style.top = (55 + Math.random() * 50) + '%';
+      s.style.animationDuration = (9 + Math.random() * 12) + 's'; s.style.animationDelay = (-Math.random() * 18) + 's';
+      const z = 1 + Math.random() * 2; s.style.width = s.style.height = z + 'px';
+      dust.appendChild(s);
+    }
+  })();
+
+  /* ---------- toast ---------- */
+  let tt;
+  function toast(msg, ms) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), ms || 2600); }
+
+  /* ---------- home ---------- */
+  function renderHome() {
+    const saved = db.songs.filter(s => s.song).sort((a, b) => (b.t || 0) - (a.t || 0));
+    const links = db.songs.filter(s => !s.song).sort((a, b) => (a.title || '').localeCompare(b.title || '', 'he'));
+    $('#count').textContent = db.songs.length + ' שירים · ' + saved.length + ' עם אקורדים שמורים';
+    let h = '', n = 0;
+    const row = s => {
+      const d = Math.min(n++, 14) * 35;
+      return `<button class="row${s.song ? ' has' : ''}" data-id="${s.id}" style="animation-delay:${d}ms">
+        <span class="ic">${s.song ? IC.note : IC.link}</span>
+        <span class="rt"><b>${esc(s.title || 'שיר בלי שם')}</b><span>${esc(s.artist || '')}</span></span>
+        <span class="tag">${s.song ? 'שמור' : esc(s.site || '')}</span></button>`;
+    };
+    if (saved.length) h += `<div class="sec">השירים שלי</div><div class="list">${saved.map(row).join('')}</div>`;
+    if (links.length) h += `<div class="sec">קישורים מהצ'אט</div><div class="list">${links.map(row).join('')}</div>`;
+    if (!db.songs.length) h = `<div class="empty"><h3>עוד אין שירים</h3><p>לחץ על הפלוס למטה כדי להוסיף את השיר הראשון.</p></div>`;
+    $('#lists').innerHTML = h;
+  }
+  $('#lists').addEventListener('click', e => { const b = e.target.closest('.row'); if (b) openSong(b.dataset.id); });
+
+  /* ---------- navigation ---------- */
+  let cur = null, steps = 0;
+  function openSong(id) {
+    cur = db.songs.find(s => s.id === id); if (!cur) return;
+    steps = cur.steps || 0; stopScroll();
+    renderSong();
+    $('#home').classList.add('off-fwd'); $('#song').classList.remove('off-fwd', 'off-back');
+    $('#song').setAttribute('aria-hidden', 'false'); $('#song').scrollTop = 0;
+    $('#fab').classList.add('hide');
+    history.pushState({ song: id }, '');
+    if (cur.song) wake(true);
+  }
+  function goHome(fromPop) {
+    stopScroll(); wake(false);
+    $('#song').classList.add('off-fwd'); $('#home').classList.remove('off-fwd');
+    $('#song').setAttribute('aria-hidden', 'true');
+    $('#dock').classList.add('hide'); $('#fab').classList.remove('hide');
+    cur = null; renderHome();
+    if (!fromPop && history.state && history.state.song) history.back();
+  }
+  $('#back').onclick = () => goHome();
+  window.addEventListener('popstate', () => { if (cur) goHome(true); });
+
+  $('#song').addEventListener('scroll', () => { $('#mini').style.opacity = $('#song').scrollTop > 90 ? 1 : 0; });
+
+  /* ---------- song view ---------- */
+  function renderSong() {
+    $('#sTitle').textContent = cur.title || 'שיר בלי שם';
+    $('#sArtist').textContent = cur.artist || '';
+    $('#mini b').textContent = cur.title || ''; $('#mini span').textContent = cur.artist || '';
+    if (!cur.song) {
+      const site = SITES.find(s => s.id === cur.site);
+      $('#sBody').innerHTML = `<div class="empty">
+        <h3>האקורדים עוד לא כאן</h3>
+        <p>פתח את השיר באתר, סמן והעתק את כל השיר, וחזור לכאן להדביק. אני אנקה ואסדר אותו.</p>
+        ${cur.url ? `<button class="btn sec2" id="openSrc">${IC.ext} פתח ב${site ? '־' + esc(site.name) : 'אתר'}</button>` : ''}
+        <button class="btn pri" id="pasteHere">${IC.paste} הדבק את השיר</button>
+      </div>`;
+      const o = $('#openSrc'); if (o) o.onclick = () => { setPending({ songId: cur.id, query: cur.title }); window.open(cur.url, '_blank', 'noopener'); };
+      $('#pasteHere').onclick = () => doPaste({ songId: cur.id });
+      $('#dock').classList.add('hide');
+      return;
+    }
+    $('#dock').classList.remove('hide');
+    $('#tVal').textContent = steps > 0 ? '+' + steps : steps;
+    const flat = E.usesFlats(cur.song);
+    const tc = c => esc(E.transposeChord(c, steps, flat));
+    let anyFill = false;
+    const html = cur.song.blocks.map(b => '<div class="blk">' + b.map(e => {
+      if (e.row || e.lyric === null) return `<div class="crow">${e.chords.map(c => `<span class="c">${tc(c.c)}</span>`).join('')}</div>`;
+      const dir = /^[^\p{L}]*[\u0590-\u05FF\u0600-\u06FF]/u.test(e.lyric) ? 'rtl' : 'ltr';
+      if (!e.chords.length) return `<div class="ln" dir="${dir}">${esc(e.lyric)}</div>`;
+      const ch = e.chords.slice().sort((a, b) => a.col - b.col);
+      let text = e.lyric; const maxCol = ch[ch.length - 1].col;
+      if (maxCol >= text.length) text = text + ' '.repeat(maxCol - text.length + 1);
+      let out = esc(text.slice(0, Math.max(0, ch[0].col)));
+      ch.forEach((c, i) => {
+        if (c.f) anyFill = true;
+        const start = Math.max(c.col, i ? ch[i - 1].col : 0);
+        const end = i + 1 < ch.length ? Math.max(ch[i + 1].col, start) : text.length;
+        const seg = text.slice(start, end);
+        let cut = seg.indexOf(' '); if (cut === -1) cut = seg.length; if (cut === 0) cut = 1;
+        const anchor = seg.slice(0, cut) || ' ';
+        out += `<span class="a"><span class="c${c.f ? ' f' : ''}" dir="ltr">${tc(c.c)}</span><span>${esc(anchor)}</span></span>${esc(seg.slice(cut))}`;
+      });
+      return `<div class="ln hc" dir="${dir}">${out}</div>`;
+    }).join('') + '</div>').join('');
+    $('#sBody').innerHTML = (anyFill ? '<div class="legend"><i></i>אקורדים בצבע הזה הושלמו אוטומטית</div>' : '') + `<div class="chordsheet" style="--fs:${db.font}px">${html}</div>`;
+  }
+
+  /* transpose */
+  function setSteps(n) { if (n > 6) n -= 12; if (n < -6) n += 12; steps = n; cur.steps = steps; save(); renderSong(); }
+  $('#tUp').onclick = () => setSteps(steps + 1);
+  $('#tDown').onclick = () => setSteps(steps - 1);
+
+  /* font */
+  const FONTS = [16, 19, 23, 28];
+  $('#fontBtn').onclick = () => { const i = FONTS.indexOf(db.font); db.font = FONTS[(i + 1) % FONTS.length]; save(); const cs = $('.chordsheet'); if (cs) cs.style.setProperty('--fs', db.font + 'px'); };
+
+  /* auto scroll */
+  let raf = 0, acc = 0, last = 0;
+  function tick(t) {
+    const el = $('#song');
+    if (last) { acc += (t - last) / 1000 * (db.speed * 9); const px = Math.floor(acc); if (px) { el.scrollTop += px; acc -= px; } }
+    last = t;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) { stopScroll(); return; }
+    raf = requestAnimationFrame(tick);
+  }
+  function startScroll() { last = 0; acc = 0; raf = requestAnimationFrame(tick); $('#playBtn').classList.add('on'); $('#playIc').innerHTML = IC.pause; $('#spd').classList.add('open'); }
+  function stopScroll() { cancelAnimationFrame(raf); raf = 0; $('#playBtn').classList.remove('on'); $('#playIc').innerHTML = IC.play; $('#spd').classList.remove('open'); }
+  $('#playBtn').onclick = () => raf ? stopScroll() : startScroll();
+  $('#sVal').textContent = 3;
+  function setSpeed(v) { db.speed = Math.max(1, Math.min(9, v)); $('#sVal').textContent = db.speed; save(); }
+  $('#sUp').onclick = () => setSpeed(db.speed + 1);
+  $('#sDown').onclick = () => setSpeed(db.speed - 1);
+
+  /* keep screen on while playing */
+  let lock = null;
+  async function wake(on) {
+    try {
+      if (on && 'wakeLock' in navigator && !lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); }
+      if (!on && lock) { await lock.release(); lock = null; }
+    } catch (e) { }
+  }
+
+  /* share / copy */
+  function songText(withTitle) {
+    const body = E.toText(cur.song, steps);
+    return withTitle ? [cur.title, cur.artist].filter(Boolean).join(' – ') + '\n\n' + body : body;
+  }
+  async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch (e) {
+      const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = 0; document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (e2) { } ta.remove(); return ok;
+    }
+  }
+  $('#shareBtn').onclick = async () => {
+    const t = songText(true);
+    if (navigator.share) { try { await navigator.share({ title: cur.title, text: t }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    if (await copyText(t)) toast('השיר הועתק. אפשר להדביק בפתקים');
+  };
+
+  /* ---------- bottom sheet ---------- */
+  function openSheet(html, onOpen) {
+    $('#sheetBody').innerHTML = html;
+    $('#scrim').classList.add('on'); $('#sheet').classList.add('on');
+    if (onOpen) onOpen();
+  }
+  function closeSheet() { $('#scrim').classList.remove('on'); $('#sheet').classList.remove('on'); }
+  $('#scrim').onclick = closeSheet;
+  // swipe down to close
+  (function () {
+    let y0 = null; const sh = $('#sheet');
+    sh.addEventListener('touchstart', e => { if (sh.scrollTop <= 0) y0 = e.touches[0].clientY; }, { passive: true });
+    sh.addEventListener('touchmove', e => { if (y0 === null) return; const dy = e.touches[0].clientY - y0; if (dy > 0) { sh.style.transition = 'none'; sh.style.transform = `translateY(${dy}px)`; } }, { passive: true });
+    sh.addEventListener('touchend', e => { if (y0 === null) return; const dy = e.changedTouches[0].clientY - y0; sh.style.transition = ''; sh.style.transform = ''; y0 = null; if (dy > 110) closeSheet(); });
+  })();
+
+  /* add song */
+  function openAdd() {
+    const p = getPending();
+    const q = p && !p.songId ? p.query : '';
+    openSheet(`
+      <h2>שיר חדש</h2>
+      ${p && !p.songId ? `<div class="pending">${IC.paste}<span>חזרת מהאתר? אם העתקת את השיר, לחץ על "הדבק את השיר".</span></div>` : ''}
+      <label class="field">${IC.search}<input id="q" type="search" enterkeyhint="search" placeholder="איזה שיר? שם השיר או הזמר" value="${esc(q)}" autocomplete="off"></label>
+      <div class="lbl">חפש את האקורדים ב־</div>
+      <div class="sites">${SITES.map(s => `<button class="site" data-s="${esc(s.id)}"><span style="display:flex;align-items:center;gap:9px"><i style="background:${s.color}"></i>${esc(s.name)}</span>${IC.ext}</button>`).join('')}</div>
+      <div class="or">ואז</div>
+      <button class="btn pri" id="pasteBtn">${IC.paste} הדבק את השיר</button>
+      <button class="btn dash" id="manualBtn">הדבקה ידנית</button>
+      <div id="manual"></div>
+      <p class="hint">באתר: סמן את כל השיר והעתק. לא משנה אם נכנס גם טקסט מיותר, אני אנקה אותו.</p>
+    `, () => {
+      const inp = $('#q');
+      const upd = () => document.querySelectorAll('.site').forEach(b => b.disabled = !inp.value.trim());
+      inp.addEventListener('input', upd); upd();
+      if (!q) setTimeout(() => inp.focus(), 380);
+      document.querySelectorAll('.site').forEach(b => b.onclick = () => {
+        const s = SITES.find(x => x.id === b.dataset.s); const v = inp.value.trim(); if (!v) return;
+        setPending({ query: v, site: s.id });
+        window.open(s.url(v), '_blank', 'noopener');
+      });
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+      $('#pasteBtn').onclick = () => doPaste({ query: inp.value.trim() });
+      $('#manualBtn').onclick = () => showManual({ query: inp.value.trim() });
+    });
+  }
+  $('#fab').onclick = openAdd;
+
+  function showManual(ctx) {
+    const m = $('#manual');
+    if (!m) { openSheet('<h2>הדבקה ידנית</h2><div id="manual"></div>'); }
+    const box = $('#manual');
+    box.innerHTML = `<textarea class="paste" id="pasteArea" placeholder="הדבק כאן את השיר"></textarea><button class="btn pri" id="doClean" style="margin-top:12px">סדר את השיר</button>`;
+    const mb = $('#manualBtn'); if (mb) mb.style.display = 'none';
+    setTimeout(() => $('#pasteArea').focus(), 300);
+    $('#doClean').onclick = () => { const q = $('#q'); if (q && q.value.trim()) ctx.query = q.value.trim(); handleText($('#pasteArea').value, ctx); };
+  }
+
+  async function doPaste(ctx) {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch (e) { text = ''; }
+    if (!text || !text.trim()) {
+      toast('לא הצלחתי לקרוא מההעתקה. הדבק כאן ידנית');
+      showManual(ctx); return;
+    }
+    handleText(text, ctx);
+  }
+
+  function handleText(text, ctx) {
+    if (!text || !text.trim()) { toast('אין טקסט להדביק'); return; }
+    const song = E.clean(text);
+    if (!song.blocks.length) { toast('לא מצאתי אקורדים בטקסט. נסה להעתיק שוב את כל השיר', 3600); return; }
+    let s = ctx.songId ? db.songs.find(x => x.id === ctx.songId) : null;
+    const meta = song.meta || {};
+    if (!s) {
+      let title = meta.title || '', artist = meta.artist || '';
+      if (!title && ctx.query) {
+        const parts = ctx.query.split(/\s+[-–]\s+/);
+        title = parts[0]; artist = parts[1] || '';
+      }
+      s = { id: uid(), title: title || 'שיר חדש', artist, site: (getPending() || {}).site || '', url: '', song: null, t: 0 };
+      db.songs.push(s);
+    }
+    delete song.meta;
+    s.song = song; s.t = Date.now(); s.steps = 0;
+    save(); setPending(null); closeSheet();
+    const st = E.stats(song);
+    if (cur && cur.id === s.id) { steps = 0; renderSong(); wake(true); } else { renderHome(); openSong(s.id); }
+    toast(st.filled ? `השיר מסודר. השלמתי אקורדים ב־${st.filled} שורות` : 'השיר מסודר ושמור', 3200);
+    if (s.title === 'שיר חדש') setTimeout(() => editSong(true), 900);
+  }
+
+  /* menu */
+  $('#more').onclick = () => {
+    if (!cur) return;
+    const site = SITES.find(s => s.id === cur.site);
+    openSheet(`<div class="menu">
+      ${cur.song ? `<button class="mi" data-a="copy">${IC.copy} העתק את השיר</button>` : ''}
+      ${cur.song ? `<button class="mi" data-a="share">${IC.share} שתף לפתקים</button>` : ''}
+      ${cur.song ? `<button class="mi" data-a="repaste">${IC.paste} הדבק גרסה חדשה</button>` : ''}
+      ${cur.url ? `<button class="mi" data-a="open">${IC.ext} פתח ב${site ? '־' + esc(site.name) : 'אתר'}</button>` : ''}
+      <button class="mi" data-a="edit">${IC.edit} ערוך</button>
+      <button class="mi red" data-a="del">${IC.trash} מחק שיר</button>
+    </div>`, () => {
+      document.querySelectorAll('.mi').forEach(b => b.onclick = async () => {
+        const a = b.dataset.a;
+        if (a === 'copy') { closeSheet(); if (await copyText(songText(true))) toast('השיר הועתק'); }
+        if (a === 'share') { closeSheet(); $('#shareBtn').click(); }
+        if (a === 'repaste') { closeSheet(); setTimeout(() => doPaste({ songId: cur.id }), 250); }
+        if (a === 'open') { closeSheet(); setPending({ songId: cur.id }); window.open(cur.url, '_blank', 'noopener'); }
+        if (a === 'edit') editSong();
+        if (a === 'del') confirmDel();
+      });
+    });
+  };
+
+  function editSong(namesOnly) {
+    openSheet(`<h2>עריכה</h2>
+      <div class="lbl">שם השיר</div><label class="field"><input id="eT" value="${esc(cur.title)}"></label>
+      <div class="lbl">זמר / להקה</div><label class="field"><input id="eA" value="${esc(cur.artist)}"></label>
+      ${cur.song && !namesOnly ? `<div class="lbl">אקורדים ומילים</div><textarea class="paste" id="eB" style="min-height:260px;font-family:ui-monospace,Menlo,monospace;font-size:14px;white-space:pre;overflow-x:auto">${esc(E.toText(cur.song, 0))}</textarea>` : ''}
+      <button class="btn pri" id="eSave" style="margin-top:16px">שמור</button>`, () => {
+      if (namesOnly) setTimeout(() => $('#eT').select(), 350);
+      $('#eSave').onclick = () => {
+        cur.title = $('#eT').value.trim() || cur.title; cur.artist = $('#eA').value.trim();
+        const b = $('#eB');
+        if (b) { const s = E.clean(b.value); if (s.blocks.length) { delete s.meta; cur.song = s; } }
+        save(); closeSheet(); renderSong(); toast('נשמר');
+      };
+    });
+  }
+
+  function confirmDel() {
+    openSheet(`<h2>למחוק את השיר?</h2><p style="color:var(--muted);margin:-6px 4px 20px">"${esc(cur.title)}" יימחק מהטלפון. אי אפשר לבטל את זה.</p>
+      <button class="btn danger" id="yDel">מחק</button><button class="btn sec2" id="nDel">ביטול</button>`, () => {
+      $('#nDel').onclick = closeSheet;
+      $('#yDel').onclick = () => { db.songs = db.songs.filter(s => s.id !== cur.id); save(); closeSheet(); goHome(); toast('השיר נמחק'); };
+    });
+  }
+
+  /* back from a chords site: remind to paste */
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    const p = getPending(); if (!p || Date.now() - p.t < 1500) return;
+    if (p.songId) { if (cur && cur.id === p.songId && !$('#sheet').classList.contains('on')) toast('העתקת? לחץ על "הדבק את השיר"'); }
+    else if (!$('#sheet').classList.contains('on')) openAdd();
+  });
+
+  load(); renderHome();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+})();
