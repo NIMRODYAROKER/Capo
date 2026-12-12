@@ -393,7 +393,7 @@
     $('#pasteArea').addEventListener('paste', e => { try { pastedHtml = (e.clipboardData && e.clipboardData.getData('text/html')) || ''; } catch (x) { pastedHtml = ''; } });
     const mb = $('#manualBtn'); if (mb) mb.style.display = 'none';
     if (!inline) setTimeout(() => $('#pasteArea').focus(), 300);
-    $('#doClean').onclick = () => { const q = $('#q'); if (q && q.value.trim()) ctx.query = q.value.trim(); handleText($('#pasteArea').value, ctx, pastedHtml); };
+    $('#doClean').onclick = () => { const q = $('#q'); if (q && q.value.trim() && !ctx.songId && !inline && $('#sheet').classList.contains('on')) ctx.query = q.value.trim(); handleText($('#pasteArea').value, ctx, pastedHtml); };
   }
 
   async function doPaste(ctx) {
