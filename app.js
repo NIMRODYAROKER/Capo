@@ -192,7 +192,7 @@
       });
       return `<div class="ln hc" dir="${dir}">${out}</div>`;
     }).join('') + '</div>').join('');
-    const cn = capoNow(), easyOn = cur.mode !== 'manual';
+    const cn = capoNow(), easyOn = steps === easySteps(cur.song);
     const capoTxt = cn ? `<b>קאפו</b> שריג ${cn}` : tone > 0 ? `<b>בלי קאפו</b> גבוה מהמקור` : `<b>בלי קאפו</b>`;
     const capoHtml = `<div class="capobar"><div class="capo">${capoTxt}</div><button class="easy${easyOn ? ' on' : ''}" id="easyBtn">${easyOn ? 'גרסה קלה' : 'רגיל'}</button></div>`;
     $('#sBody').innerHTML = capoHtml + (anyFill ? '<div class="legend"><i></i>אקורדים בצבע הזה הושלמו אוטומטית</div>' : '') + `<div class="chordsheet" style="--fs:${db.font}px">${html}</div>`;
@@ -226,15 +226,40 @@
     return best;
   }
   function startSteps(s) { return !s.song ? 0 : s.mode === 'manual' ? (s.steps || 0) : easySteps(s.song); }
-  function setSteps(n) { let t = n - capo0(); while (t > 4) t -= 12; while (t < -7) t += 12; steps = t + capo0(); cur.steps = steps; cur.mode = 'manual'; save(); renderSong(); }
+  function setSteps(n) { let t = n - capo0(); while (t > 4) t -= 12; while (t < -7) t += 12; steps = t + capo0(); cur.steps = steps; if (steps === easySteps(cur.song)) delete cur.mode; else cur.mode = 'manual'; save(); renderSong(); }
   $('#sBody').addEventListener('click', e => {
     if (!e.target.closest('#easyBtn')) return;
-    if (cur.mode === 'manual') { delete cur.mode; steps = easySteps(cur.song); }
+    if (steps !== easySteps(cur.song)) { delete cur.mode; steps = easySteps(cur.song); }
     else { cur.mode = 'manual'; steps = capo0(); }
     cur.steps = steps; save(); renderSong();
   });
-  $('#tUp').onclick = () => setSteps(steps + 1);
-  $('#tDown').onclick = () => setSteps(steps - 1);
+  /* tone picker wheel */
+  function toneChords(d) {
+    const flat = E.usesFlats(cur.song), seen = [];
+    cur.song.blocks.forEach(b => b.forEach(e => e.chords.forEach(ch => { const c = E.transposeChord(ch.c, d, flat); if (!seen.includes(c)) seen.push(c); })));
+    return seen;
+  }
+  function openTone() {
+    if (!cur || !cur.song) return;
+    const c0 = capo0(), easy = easySteps(cur.song), rows = [];
+    for (let t = 4; t >= -7; t--) {
+      const d = t + c0, lab = t === 0 ? 'מקור' : t > 0 ? '+' + t : String(t);
+      const sub = t < 0 ? 'קאפו שריג ' + (-t) : t > 0 ? 'בלי קאפו, גבוה מהמקור' : 'בלי קאפו';
+      const ch = toneChords(d);
+      rows.push(`<button class="wr${d === steps ? ' cur' : ''}" data-d="${d}"><span class="wl" dir="ltr">${lab}</span><span class="wm"><span class="ws">${sub}${d === easy ? '<em>קלה</em>' : ''}</span><span class="wc" dir="ltr">${ch.slice(0, 8).map(esc).join('  ')}${ch.length > 8 ? '  …' : ''}</span></span></button>`);
+    }
+    openSheet(`<h2>בחר טון</h2><div class="wheel"><div class="wband"></div><div class="wlist" id="wlist"><div class="wpad"></div>${rows.join('')}<div class="wpad"></div></div></div><button class="btn pri" id="wOk">בחר</button>`, () => {
+      const L = $('#wlist'), all = [...L.querySelectorAll('.wr')];
+      const center = () => { const m = L.scrollTop + L.clientHeight / 2; let best = all[0], bd = 1e9; all.forEach(r => { const k = Math.abs(r.offsetTop + r.offsetHeight / 2 - m); if (k < bd) { bd = k; best = r; } }); return best; };
+      const mark = () => { const c = center(); all.forEach(r => r.classList.toggle('mid', r === c)); };
+      const to = (r, sm) => L.scrollTo({ top: r.offsetTop + r.offsetHeight / 2 - L.clientHeight / 2, behavior: sm ? 'smooth' : 'auto' });
+      requestAnimationFrame(() => { to(L.querySelector('.wr.cur') || all[0], false); mark(); });
+      L.addEventListener('scroll', mark, { passive: true });
+      all.forEach(r => r.onclick = () => { if (r.classList.contains('mid')) { closeSheet(); setSteps(+r.dataset.d); } else to(r, true); });
+      $('#wOk').onclick = () => { const c = center(); closeSheet(); setSteps(+c.dataset.d); };
+    });
+  }
+  $('#tBtn').onclick = openTone;
 
   /* font */
   const FONTS = [16, 19, 23, 28];
@@ -295,7 +320,7 @@
   // swipe down to close
   (function () {
     let y0 = null; const sh = $('#sheet');
-    sh.addEventListener('touchstart', e => { if (sh.scrollTop <= 0) y0 = e.touches[0].clientY; }, { passive: true });
+    sh.addEventListener('touchstart', e => { if (sh.scrollTop <= 0 && !e.target.closest('.wheel')) y0 = e.touches[0].clientY; }, { passive: true });
     sh.addEventListener('touchmove', e => { if (y0 === null) return; const dy = e.touches[0].clientY - y0; if (dy > 0) { sh.style.transition = 'none'; sh.style.transform = `translateY(${dy}px)`; } }, { passive: true });
     sh.addEventListener('touchend', e => { if (y0 === null) return; const dy = e.changedTouches[0].clientY - y0; sh.style.transition = ''; sh.style.transform = ''; y0 = null; if (dy > 110) closeSheet(); });
   })();
@@ -526,4 +551,8 @@
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW && !reloaded) { reloaded = true; location.reload(); } });
     navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => { });
   }
+
+  /* no zoom: pinch or double tap */
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+  document.addEventListener('touchmove', e => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
 })();

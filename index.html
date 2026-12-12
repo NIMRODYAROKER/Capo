@@ -2,7 +2,7 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Capo – האקורדים שלי</title>
 <meta name="description" content="כל השירים שלך עם אקורדים, נקיים ומסודרים, במקום אחד בטלפון.">
 <meta name="theme-color" content="#140e0b">
@@ -38,7 +38,8 @@
   --spring:cubic-bezier(.34,1.56,.64,1); --ease:cubic-bezier(.22,1,.36,1);
   --safe-b:env(safe-area-inset-bottom,0px); --safe-t:env(safe-area-inset-top,0px);
 }
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+input,textarea,select{font-size:max(16px,1em)}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--cream);font-family:Rubik,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
 input,textarea{font:inherit;color:inherit}
@@ -158,6 +159,22 @@ h1{font-size:46px;font-weight:900;letter-spacing:-1.5px;margin:0;line-height:1}
 .sep{width:1px;height:26px;background:var(--line);margin:0 2px}
 .aa{font-weight:800;font-size:16px}
 
+.tbtn{gap:4px;padding:0 12px;display:flex}
+.tbtn .i{width:16px;height:16px;opacity:.7}
+.wheel{position:relative;height:320px;margin:0 -8px 16px;border-radius:22px;overflow:hidden;background:rgba(0,0,0,.18);border:1px solid var(--line)}
+.wband{position:absolute;left:8px;right:8px;top:50%;height:68px;transform:translateY(-50%);border-radius:16px;background:rgba(244,166,65,.1);border:1px solid rgba(244,166,65,.35);pointer-events:none}
+.wlist{position:relative;height:100%;overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;
+  -webkit-mask-image:linear-gradient(transparent,#000 28%,#000 72%,transparent);mask-image:linear-gradient(transparent,#000 28%,#000 72%,transparent)}
+.wlist::-webkit-scrollbar{display:none}
+.wpad{height:126px}
+.wr{display:flex;align-items:center;gap:14px;width:100%;height:68px;padding:0 20px;scroll-snap-align:center;text-align:right;opacity:.45;transform:scale(.94);transition:opacity .2s,transform .25s var(--spring)}
+.wr.mid{opacity:1;transform:none}
+.wl{min-width:52px;font-size:20px;font-weight:800;color:var(--amber2);text-align:center}
+.wm{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.ws{font-size:13px;color:var(--muted);font-weight:600}
+.ws em{font-style:normal;margin-right:8px;padding:1px 8px;border-radius:999px;font-size:11px;color:#7fe3d6;background:rgba(80,210,195,.12);border:1px solid rgba(80,210,195,.35)}
+.wc{font-size:15px;font-weight:700;color:var(--cream);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.wr.cur .wl::after{content:'';display:block;width:6px;height:6px;margin:3px auto 0;border-radius:9px;background:var(--amber2)}
 /* bottom sheet */
 .scrim{position:fixed;inset:0;z-index:10;background:rgba(8,5,3,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity .35s}
 .scrim.on{opacity:1;pointer-events:auto}
@@ -245,9 +262,7 @@ textarea.paste:focus{border-color:rgba(244,166,65,.6);box-shadow:0 0 0 5px rgba(
 </section>
 <div class="dock hide" id="dock">
   <div class="tp">
-    <button class="dk" id="tDown" aria-label="הורד טון"><svg class="i" viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
-    <span class="val" id="tVal">0</span>
-    <button class="dk" id="tUp" aria-label="העלה טון"><svg class="i" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
+    <button class="dk tbtn" id="tBtn" aria-label="בחר טון"><span class="val" id="tVal">0</span><svg class="i" viewBox="0 0 24 24"><path d="M8 10l4-4 4 4M8 14l4 4 4-4"/></svg></button>
   </div>
   <button class="dk aa" id="fontBtn" aria-label="גודל טקסט">Aa</button>
   <button class="dk" id="playBtn" aria-label="גלילה אוטומטית"><svg class="i" viewBox="0 0 24 24" id="playIc"><path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none"/></svg></button>
@@ -266,6 +281,6 @@ textarea.paste:focus{border-color:rgba(244,166,65,.6);box-shadow:0 0 0 5px rgba(
 
 <script src="songs.js?v=20261212c"></script>
 <script src="engine.js?v=20261212d"></script>
-<script src="app.js?v=20261212f"></script>
+<script src="app.js?v=20261212h"></script>
 </body>
 </html>
