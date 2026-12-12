@@ -84,16 +84,6 @@
       x.fixes = (x.fixes || []).concat('tidy-1');
     });
     if (tidied) save();
-    // no single word or single chord alone on a line, no labels left (keeps every lyric and chord)
-    let polished = false;
-    db.songs.forEach(x => {
-      if (!x.song || (x.fixes || []).includes('polish-1')) return;
-      const before = JSON.stringify(x.song.blocks);
-      E.polish(x.song); E.fill(x.song);
-      if (JSON.stringify(x.song.blocks) !== before) polished = true;
-      x.fixes = (x.fixes || []).concat('polish-1'); polished = true;
-    });
-    if (polished) save();
     // songs saved before the line fix (one word per line): rebuild them
     let fixed = false;
     db.songs.forEach(x => { if (x.song && E.isWordPerLine(x.song)) { x.song = E.repair(x.song); fixed = true; } });
