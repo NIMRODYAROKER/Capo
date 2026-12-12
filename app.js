@@ -86,8 +86,11 @@
 
   /* ---------- home ---------- */
   function renderHome() {
-    const saved = db.songs.filter(s => s.song).sort((a, b) => (b.t || 0) - (a.t || 0));
-    const links = db.songs.filter(s => !s.song).sort((a, b) => (a.title || '').localeCompare(b.title || '', 'he'));
+    // by site, top to bottom; Tab4U last
+    const SITE_ORDER = ['', 'נגנו', 'נגינה', 'Ultimate Guitar', 'Tab4U'];
+    const so = x => { const i = SITE_ORDER.indexOf(x.site || ''); return i < 0 ? 0 : i; };
+    const saved = db.songs.filter(s => s.song).sort((a, b) => so(a) - so(b) || (b.t || 0) - (a.t || 0));
+    const links = db.songs.filter(s => !s.song).sort((a, b) => so(a) - so(b) || (a.title || '').localeCompare(b.title || '', 'he'));
     $('#count').textContent = db.songs.length + ' שירים · ' + saved.length + ' עם אקורדים שמורים';
     let h = '', n = 0;
     const row = s => {
