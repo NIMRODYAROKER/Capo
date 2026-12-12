@@ -84,6 +84,16 @@
       x.fixes = (x.fixes || []).concat('tidy-1');
     });
     if (tidied) save();
+    // no single word or single chord alone on a line, no labels left (keeps every lyric and chord)
+    let polished = false;
+    db.songs.forEach(x => {
+      if (!x.song || (x.fixes || []).includes('polish-1')) return;
+      const before = JSON.stringify(x.song.blocks);
+      E.polish(x.song); E.fill(x.song);
+      if (JSON.stringify(x.song.blocks) !== before) polished = true;
+      x.fixes = (x.fixes || []).concat('polish-1'); polished = true;
+    });
+    if (polished) save();
     // songs saved before the line fix (one word per line): rebuild them
     let fixed = false;
     db.songs.forEach(x => { if (x.song && E.isWordPerLine(x.song)) { x.song = E.repair(x.song); fixed = true; } });
@@ -241,15 +251,19 @@
 
   /* ---------- home ---------- */
   function renderHome() {
-    // grouped by site, top to bottom; Tab4U last
-    const SITE_ORDER = ['', 'נגנו', 'נגינה', 'Ultimate Guitar', 'Tab4U'];
+    // newest first: songs from the WhatsApp list by the order they were sent there, songs added in the app above them by when they were added
+    const SEED = window.CAPO_SEED || [];
     const siteOf = x => {
       if (x.site) return x.site;
       if (x.url) { const u = x.url.toLowerCase(); if (u.includes('tab4u')) return 'Tab4U'; if (u.includes('nagnu')) return 'נגנו'; if (u.includes('negina')) return 'נגינה'; if (u.includes('ultimate-guitar')) return 'Ultimate Guitar'; }
-      const k = E.lettersOnly(x.title || ''); const kn = (window.CAPO_SEED || []).find(z => E.lettersOnly(z.title) === k);
-      return kn ? kn.site : '';
+      return '';
     };
-    const so = x => { const i = SITE_ORDER.indexOf(siteOf(x)); return i < 0 ? 0 : i; };
+    const rank = x => {
+      const i = x.url ? SEED.findIndex(z => z.url === x.url) : -1;
+      if (i >= 0) return i;
+      const t = parseInt(String(x.id || '').slice(0, 8), 36);
+      return 1e3 + (isFinite(t) ? t : 0);
+    };
     const saved = db.songs.filter(s => s.song);
     $('#count').textContent = db.songs.length + ' שירים · ' + saved.length + ' עם אקורדים שמורים';
     let h = '', n = 0;
@@ -260,10 +274,8 @@
         <span class="rt"><b>${esc(s.title || 'שיר בלי שם')}</b><span>${esc(s.artist || '')}</span></span>
         <span class="tag">${s.song ? 'שמור' : esc(siteOf(s))}</span></button>`;
     };
-    SITE_ORDER.forEach((site, i) => {
-      const group = db.songs.filter(x => so(x) === i).sort((a, b) => (b.song ? 1 : 0) - (a.song ? 1 : 0) || (a.title || '').localeCompare(b.title || '', 'he'));
-      if (group.length) h += `<div class="sec">${site ? esc(site) : 'השירים שלי'}</div><div class="list">${group.map(row).join('')}</div>`;
-    });
+    const list = db.songs.slice().sort((a, b) => rank(b) - rank(a));
+    if (list.length) h = `<div class="list">${list.map(row).join('')}</div>`;
     if (!db.songs.length) h = `<div class="empty"><h3>עוד אין שירים</h3><p>לחץ על הפלוס למטה כדי להוסיף את השיר הראשון.</p></div>`;
     $('#lists').innerHTML = h;
   }

@@ -1,6 +1,6 @@
 /* Capo engine: cleans pasted chord sheets, fills missing chords, transposes, exports */
 (function (root) {
-  const CHORD = /^\(?[A-G](?:#|b|♯|♭)?(?:maj|min|dim|aug|sus|add|m|M|°|ø|\+)?(?:\d{1,2})?(?:(?:sus|add|maj|b|#|\+|-)\d{1,2})*\+?(?:\/[A-G](?:#|b|♯|♭)?)?\*?\)?$|^N\.?C\.?$/;
+  const CHORD = /^\(?[A-G](?:#|b|♯|♭)?(?:maj|min|dim|aug|sus|add|m|M|°|ø|\+)?(?:\d{1,2})?(?:(?:sus|add|maj|b|#|\+|-)\d{1,2})*(?:\/(?:6|9|11|13))?\+?(?:\/[A-G](?:#|b|♯|♭)?)?\*?\)?$|^N\.?C\.?$/;
   const SEP = /^(•|·|\||\|\||-+|–|—|\/|\.+|:|x\d|X\d|\(x\d\)|\(X\d\)|×\d|\d+x|%|,|\(|\))$/;
   const LABEL = /^(\[?[^\s\]]{0,14}[:\]]|intro:?|outro:?|פתיחה:?|סיום:?|מעבר:?|פזמון:?|בית:?|ברידג'?:?|אינטרו:?|chorus:?|verse:?|bridge:?)$/i;
   const SECTION = /^\s*[\[(]?\s*(intro|verse|chorus|pre-?chorus|bridge|outro|interlude|solo|instrumental|hook|refrain|coda|ending|פתיחה|בית|פזמון|מעבר|גשר|סיום|סולו|אינטרו|ברידג'|קודה|פרי ?פזמון)\s*\d*\s*[\])]?\s*:?\s*(x\s?\d)?\s*$/i;
@@ -141,6 +141,7 @@
     }
     flush();
     const song = { blocks, meta };
+    polish(song);
     fill(song);
     let capo = opts.capo != null ? opts.capo : capoText;
     if (capo == null && origChords) capo = capoFromOriginal(song, origChords);
@@ -555,6 +556,94 @@
     return s2.blocks.length ? s2 : song;
   }
 
+
+  /* polish: no single word or single chord alone on a line, no labels or chord text left as lyrics (keeps all lyrics and chords) */
+  const LABEL_LINE = /נגן טאב|^(סולו|מעבר|בסיום|סיום|פתיחה)[^:]{0,20}:\s*$|^מעבר\s*\d*\s*x\s*\d*$|^repeat\s+(chorus|verse|bridge)\b.*$|^\(?(fade|fade out)\)?$/i;
+  function isRowE(e) { return e.row || e.lyric === null; }
+  function chordsOf(text) { return chordTokens(text).filter(t => !SEP.test(t.text) && !(LABEL.test(t.text) && !isChordToken(t.text))).map(t => ({ c: t.text, col: t.col })); }
+  function tailCol(e) { let col = (e.lyric || '').replace(/\s+$/, '').length + 1; e.chords.forEach(c => { col = Math.max(col, c.col + c.c.length + 1); }); return col; }
+  function joinLines(a, b) { // b goes after a on the same line
+    const al = a.lyric.replace(/\s+$/, ''), off = al.length + 1;
+    let last = -1; const ch = a.chords.slice();
+    ch.forEach(c => { last = Math.max(last, c.col + c.c.length); });
+    b.chords.forEach(c => { let col = c.col + off; if (col <= last) col = last + 1; ch.push(Object.assign({}, c, { col })); last = col + c.c.length; });
+    return { chords: ch, lyric: al + ' ' + b.lyric.trim() };
+  }
+  function polish(song) {
+    let blocks = song.blocks.map(b => b.map(e => Object.assign({}, e, { chords: (e.chords || []).map(c => Object.assign({}, c)) })));
+    // 1. labels out, chord text written as a lyric becomes chords
+    blocks = blocks.map(b => {
+      const out = [];
+      for (let i = 0; i < b.length; i++) {
+        const e = b[i];
+        if (isRowE(e) || !e.lyric) { out.push(e); continue; }
+        let t = e.lyric.replace(/\s*\((fade|fade out)\)\s*$/i, '').replace(/\s+$/, '');
+        if (!t.trim() || LABEL_LINE.test(t.trim()) || SECTION.test(t.trim()) || BRACKET.test(t.trim()) || isTabLine(t.trim())) continue;
+        if (isChordLine(t)) {
+          const ch = chordsOf(t), nx = b[i + 1];
+          if (!ch.length) continue;
+          if (nx && !isRowE(nx) && nx.lyric && !nx.chords.length && !isChordLine(nx.lyric)) {
+            const lead = Math.min(leadSpaces(t), leadSpaces(nx.lyric));
+            out.push({ chords: ch.map(c => ({ c: c.c, col: Math.max(0, c.col - lead) })), lyric: nx.lyric.slice(lead).replace(/\s+$/, '') }); i++;
+          } else out.push({ chords: ch.map((c, n) => ({ c: c.c, col: n })), lyric: null, row: true });
+          continue;
+        }
+        e.lyric = e.chords.length ? t : t.trim();
+        out.push(e);
+      }
+      return out;
+    }).filter(b => b.length);
+    // 2. a block that is only chord rows joins the chord-row block right before it
+    const merged = [];
+    blocks.forEach(b => {
+      const prev = merged[merged.length - 1];
+      if (prev && b.every(isRowE) && prev.every(isRowE) && (b.some(e => e.chords.length === 1) || prev.some(e => e.chords.length === 1))) prev.push(...b);
+      else merged.push(b);
+    });
+    blocks = merged;
+    // 3. single chords alone: into the row next to them, else after the line above, else before the line below
+    blocks = blocks.map(b => {
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (let i = 0; i < b.length; i++) {
+          const e = b[i]; if (!isRowE(e) || e.chords.length !== 1) continue;
+          const p = b[i - 1], n = b[i + 1];
+          if (p && isRowE(p) && p.chords.length < 8) { p.chords.push({ c: e.chords[0].c, col: p.chords.length, f: e.chords[0].f }); b.splice(i, 1); changed = true; break; }
+          if (n && isRowE(n) && n.chords.length < 8) { n.chords.unshift({ c: e.chords[0].c, col: 0, f: e.chords[0].f }); n.chords.forEach((c, k) => c.col = k); b.splice(i, 1); changed = true; break; }
+          if (p && p.lyric) { p.chords.push({ c: e.chords[0].c, col: tailCol(p), f: e.chords[0].f }); b.splice(i, 1); changed = true; break; }
+          if (n && n.lyric && !n.chords.some(c => c.col < e.chords[0].c.length + 1)) { n.chords.unshift({ c: e.chords[0].c, col: 0, f: e.chords[0].f }); b.splice(i, 1); changed = true; break; }
+        }
+      }
+      return b;
+    });
+    // a block that is one single chord: goes to the end of the block above
+    const b2 = [];
+    blocks.forEach(b => {
+      const prev = b2[b2.length - 1];
+      if (prev && b.length === 1 && isRowE(b[0]) && b[0].chords.length === 1) {
+        const last = prev[prev.length - 1];
+        if (isRowE(last)) last.chords.push({ c: b[0].chords[0].c, col: last.chords.length }); else last.chords.push({ c: b[0].chords[0].c, col: tailCol(last) });
+        return;
+      }
+      b2.push(b);
+    });
+    blocks = b2;
+    // 4. a single word alone: joins the line above (or the line below when it's first)
+    blocks = blocks.map(b => {
+      for (let i = 0; i < b.length; i++) {
+        const e = b[i];
+        if (isRowE(e) || !e.lyric || /\s/.test(e.lyric.trim())) continue;
+        const p = b[i - 1], n = b[i + 1];
+        if (p && !isRowE(p) && p.lyric) { b[i - 1] = joinLines(p, e); b.splice(i, 1); i -= 2; if (i < -1) i = -1; continue; }
+        if (n && !isRowE(n) && n.lyric) { b[i] = joinLines(e, n); b.splice(i + 1, 1); i--; continue; }
+      }
+      return b;
+    });
+    song.blocks = blocks.filter(b => b.length);
+    return song;
+  }
+
   /* tidy a saved song: drop guitar-tab lines, notes and labels that older versions kept (only removes, never changes chords) */
   function isTabLine(t) { return /^[a-gA-G]\s*\|[-\d|hpbrsx\/\\~().*\s]*$/.test(t) && /-{3,}/.test(t); }
   function isNoteLine(t) { return /^(note|notes|הערה)\s*:/i.test(t) || /https?:|www\.|©/i.test(t) || BRACKET.test(t); }
@@ -677,6 +766,6 @@
     return s2.blocks.length ? s2 : null;
   }
 
-  const api = { tidy, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
+  const api = { tidy, polish, fill, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
   if (typeof module !== 'undefined') module.exports = api; else root.CapoEngine = api;
 })(this);
