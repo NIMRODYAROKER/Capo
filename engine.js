@@ -274,10 +274,48 @@
     const withChord = lines.filter(l => [...l.children].some(c => isCell(c) && [...c.children].slice(0, -1).some(x => x.textContent.trim())));
     return withChord.length >= 3 ? lines.filter(l => !lines.some(o => o !== l && o.contains(l) && false)) : [];
   }
+  /* נגנו: read by the site's own class names, so missing empty boxes in the copy don't matter */
+  function textMeta(doc) {
+    const tl = []; if (doc.body) { const tw = doc.createTreeWalker(doc.body, 4); let n; while ((n = tw.nextNode())) { const t = n.textContent.trim(); if (t) tl.push(t); } }
+    return tl;
+  }
+  function fromNagnuClasses(doc) {
+    const C = (el, re) => re.test((el.getAttribute && el.getAttribute('class')) || '');
+    const all = [...doc.querySelectorAll('[class]')];
+    const lines = all.filter(e => C(e, /structuredLyricLine|structuredInstrumentalRow|structuredPartLabel/));
+    if (lines.filter(e => C(e, /structuredLyricLine/)).length < 2) return null;
+    const chordsIn = el => [...el.querySelectorAll('[class]')].filter(x => C(x, /(^|[\s_])_?chord(_|\s|$)/i) && !C(x, /Lane/)).map(x => x.textContent.trim()).filter(isChordToken);
+    const wordOf = el => { const w = [...el.querySelectorAll('[class]')].find(x => C(x, /structuredWord(_|$|\s)/) && !C(x, /WordCell/)); return w ? w.textContent.trim() : ''; };
+    const out = []; let prevGap = null;
+    lines.forEach(line => {
+      if (C(line, /structuredPartLabel/)) { if (out.length && out[out.length - 1] !== '') out.push(''); return; }
+      const gapEl = line.closest('[class*="Gap"]');
+      if (gapEl && gapEl !== prevGap && out.length && out[out.length - 1] !== '') out.push('');
+      prevGap = gapEl;
+      if (C(line, /structuredInstrumentalRow/)) { const row = chordsIn(line); if (row.length) out.push('| ' + row.join(' | ') + ' |'); return; }
+      const words = [];
+      [...line.children].forEach(item => {
+        const pieces = C(item, /structuredSplitWord/) ? [...item.children].filter(x => C(x, /structuredPiece/)) : [item];
+        const parts = (pieces.length ? pieces : [item]).map(pc => ({ t: wordOf(pc), ch: chordsIn(pc) }));
+        const w = parts.map(pt => pt.t).join('');
+        if (w) words.push({ w, ch: parts[0].ch, parts });
+        else { const chs = parts.flatMap(pt => pt.ch); if (chs.length) { if (words.length) words[words.length - 1].tail = (words[words.length - 1].tail || []).concat(chs); else words.push({ w: '', ch: chs, parts: [{ t: '', ch: chs }] }); } }
+      });
+      if (!words.length) return;
+      if (!words.some(o => o.w)) { out.push('| ' + words.flatMap(o => o.ch.concat(o.tail || [])).join(' | ') + ' |'); return; }
+      out.push(...wordsToLines(words));
+    });
+    if (!out.some(l => l.trim())) return null;
+    const allText = doc.body ? doc.body.textContent : '';
+    const om = allText.match(/אקורדים בשיר\s*:?\s*([A-G][^\n]*?)(?=\s*(?:הסר|\n|$))/);
+    return { text: out.join('\n'), capo: findCapo(textMeta(doc)), origChords: om ? om[1].split(/[,\s]+/).filter(isChordToken) : null, meta: detectMeta(textMeta(doc)) };
+  }
   function fromHtml(html) {
     if (!html || typeof DOMParser === 'undefined') return null;
     let doc; try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (e) { return null; }
     const cls = n => (n.getAttribute && n.getAttribute('class')) || '';
+    const byClass = fromNagnuClasses(doc);
+    if (byClass) return byClass;
     const lineEls = findLines(doc);
     if (!lineEls.length) return null;
     const allText = doc.body ? doc.body.textContent : '';
