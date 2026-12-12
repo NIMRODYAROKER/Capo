@@ -39,6 +39,10 @@
       });
       db.seeded = true; save();
     }
+    // songs saved before the line fix (one word per line): rebuild them
+    let fixed = false;
+    db.songs.forEach(x => { if (x.song && E.isWordPerLine(x.song)) { x.song = E.repair(x.song); fixed = true; } });
+    if (fixed) save();
   }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('לא הצלחתי לשמור בטלפון'); } }
   function getPending() { try { const p = JSON.parse(localStorage.getItem(PKEY)); return p && Date.now() - p.t < 3 * 3600e3 ? p : null; } catch (e) { return null; } }
@@ -297,6 +301,7 @@
     if (!song) {
       if (!text || !text.trim()) { toast('אין טקסט להדביק'); return; }
       song = E.clean(text);
+      if (/\n\S+\n\S+\n\S+\n/.test(text) && !html) setTimeout(() => toast('ההעתקה הגיעה בלי מבנה השורות, אז ניחשתי איפה כל שורה נגמרת', 4200), 3400);
     }
     if (!song.blocks.length) { toast('לא מצאתי אקורדים בטקסט. נסה להעתיק שוב את כל השיר', 3600); return; }
     let s = ctx.songId ? db.songs.find(x => x.id === ctx.songId) : null;

@@ -186,29 +186,41 @@
     let end = lastC + 1; while (end < lines.length && lines[end].trim() && !isJunk(lines[end]) && end - lastC < 4) end++;
     const toks = lines.slice(start, end).map(l => l.trim());
     const out = []; let words = [], pend = [], row = null;
+    const blankBreaks = toks.filter(t => !t).length >= 5; // the copy kept the line breaks as empty lines
     const flushLine = () => {
       if (pend.length && words.length) { words[words.length - 1].tail = (words[words.length - 1].tail || []).concat(pend); pend = []; }
-      if (words.length) out.push(...wordsToLines(words));
+      if (words.length) (blankBreaks ? [words] : splitWords(words)).forEach(seg => out.push(...wordsToLines(seg)));
       else if (pend.length) out.push(pend.join('   '));
       words = []; pend = [];
     };
     const flushRow = () => { if (row && row.some(isChordToken)) out.push(row.join(' ')); row = null; };
     for (let k = 0; k < toks.length; k++) {
       const t = toks[k];
-      if (!t) { flushRow(); flushLine(); continue; }
+      if (!t) { if (blankBreaks) { flushRow(); flushLine(); } continue; }
       if (SECTION.test(t)) { flushRow(); flushLine(); out.push(''); continue; }
       if (/^\|+$/.test(t)) { flushLine(); row = row || []; row.push('|'); continue; }
-      if (isChordToken(t)) {
-        if (row) { row.push(t); continue; }
-        if (words.length >= 4) flushLine();
-        pend.push(t); continue;
-      }
+      if (isChordToken(t)) { if (row) { row.push(t); continue; } pend.push(t); continue; }
       if (row) { flushRow(); out.push(''); }
       words.push({ w: t, ch: pend }); pend = [];
-      if (words.length >= 9) flushLine();
     }
     flushRow(); flushLine();
     return lines.slice(0, start).filter(l => !isChordLine(l)).concat([''], out, [''], lines.slice(end));
+  }
+  // best guess of line breaks: lines usually hold ~2 chords and end on a word with a chord
+  function splitWords(W) {
+    const n = W.length, best = new Array(n + 1).fill(Infinity), from = new Array(n + 1).fill(0); best[0] = 0;
+    const has = o => o.ch.length > 0;
+    for (let b = 1; b <= n; b++) for (let a = Math.max(0, b - 10); a < b; a++) {
+      const seg = W.slice(a, b), len = seg.length, nc = seg.filter(has).length;
+      let c = nc === 0 ? 6 : nc === 1 ? 1.2 : nc === 2 ? 0 : nc === 3 ? 1.6 : 4;
+      if (!has(seg[len - 1]) && !(seg[len - 1].tail || []).length) c += (b < n && has(W[b])) ? 1.5 : 2.5;
+      const lead = seg.findIndex(has); if (lead > 3) c += lead - 3;
+      if (len < 2) c += 3; if (len > 7) c += (len - 7) * 1.5;
+      c += 0.4;
+      if (best[a] + c < best[b]) { best[b] = best[a] + c; from[b] = a; }
+    }
+    const segs = []; let b = n; while (b > 0) { segs.unshift(W.slice(from[b], b)); b = from[b]; }
+    return segs;
   }
   function wordsToLines(words) {
     let lyric = '', chordLine = '';
@@ -223,12 +235,31 @@
   }
 
   /* ---------- structured HTML from the clipboard (נגנו and similar) ---------- */
+  // a "word cell" holds a chord box and a word box; a lyric line is a row of word cells
+  function isCell(el) {
+    const k = el.children; if (k.length < 2 || k.length > 3) return false;
+    const w = k[k.length - 1].textContent.trim();
+    if (/\s/.test(w) || k[k.length - 1].children.length > 1) return false;
+    for (let i = 0; i < k.length - 1; i++) { const t = k[i].textContent.trim(); if (t && !t.split(/\s+/).every(isChordToken)) return false; }
+    return true;
+  }
+  function findLines(doc) {
+    const lines = [];
+    doc.querySelectorAll('body *').forEach(el => {
+      const k = [...el.children]; if (!k.length) return;
+      const cells = k.filter(isCell).length;
+      if (cells && cells >= k.length * 0.8) lines.push(el);
+    });
+    // need real chords inside cells
+    const withChord = lines.filter(l => [...l.children].some(c => isCell(c) && [...c.children].slice(0, -1).some(x => x.textContent.trim())));
+    return withChord.length >= 3 ? lines.filter(l => !lines.some(o => o !== l && o.contains(l) && false)) : [];
+  }
   function fromHtml(html) {
     if (!html || typeof DOMParser === 'undefined') return null;
     let doc; try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (e) { return null; }
     const cls = n => (n.getAttribute && n.getAttribute('class')) || '';
-    const lineEls = [...doc.querySelectorAll('[class*="LyricLine"]')];
-    if (!lineEls.length || !doc.querySelector('[data-chord]')) return null;
+    const lineEls = findLines(doc);
+    if (!lineEls.length) return null;
     const allText = doc.body ? doc.body.textContent : '';
     const out = [];
     const capo = findCapo(allText.split(/\n/));
@@ -236,16 +267,19 @@
     const origChords = om ? om[1].split(/[,\s]+/).filter(isChordToken) : null;
     let prevBlock = null;
     lineEls.forEach(line => {
-      const block = line.closest('[class*="Block"]') || line.parentElement;
-      const label = block && block !== prevBlock ? block.querySelector('[class*="PartLabel"]') : null;
+      const block = line.parentElement;
+      let label = null;
+      if (block && block !== prevBlock) for (const sib of block.children) { if (sib === line) break; if (SECTION.test(sib.textContent.trim())) label = sib; }
       if (label && out.length) out.push('');
       prevBlock = block;
       const cells = [...line.children];
       const words = [];
       cells.forEach(cell => {
-        const chords = [...cell.querySelectorAll('[data-chord]')].map(c => (c.getAttribute('data-chord') || c.textContent).trim()).filter(Boolean);
-        const wEl = [...cell.querySelectorAll('[class*="Word"]')].filter(e => !/Cell/.test(cls(e))).pop();
-        const w = (wEl ? wEl.textContent : '').trim();
+        const parts = [...cell.children];
+        const wEl = parts.length >= 2 ? parts[parts.length - 1] : null;
+        const chordText = parts.slice(0, -1).map(x => x.textContent).join(' ');
+        const chords = chordText.split(/\s+/).filter(t => t && isChordToken(t));
+        const w = (wEl ? wEl.textContent : cell.textContent).trim();
         if (w) words.push({ w, ch: chords });
         else if (chords.length) {
           if (words.length) words[words.length - 1].tail = (words[words.length - 1].tail || []).concat(chords);
@@ -360,6 +394,21 @@
     return { filled, total };
   }
 
-  const api = { clean, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
+  function isWordPerLine(song) {
+    const ly = []; song.blocks.forEach(b => b.forEach(e => { if (e.lyric) ly.push(e); }));
+    return ly.length >= 20 && ly.filter(e => !/\s/.test(e.lyric.trim())).length / ly.length > 0.7;
+  }
+  function repair(song) {
+    const out = []; let started = false;
+    song.blocks.forEach(b => { b.forEach(e => {
+      if (!started && (e.row || !e.lyric)) return; started = true;
+      e.chords.filter(c => !c.f).forEach(c => out.push(c.c));
+      if (e.lyric) out.push(e.lyric.trim()); else if (e.row && !e.chords.length) out.push('|');
+    }); });
+    const s2 = clean(out.join('\n'), { capo: song.capo || null });
+    return s2.blocks.length ? s2 : song;
+  }
+
+  const api = { clean, isWordPerLine, repair, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
   if (typeof module !== 'undefined') module.exports = api; else root.CapoEngine = api;
 })(this);
