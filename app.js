@@ -39,6 +39,18 @@
       });
       db.seeded = true; save();
     }
+    // known line layouts for songs already saved on the phone (words per line only, no lyrics stored here)
+    const LAYOUTS = [{ id: 'agrof-2', title: 'אגרוף', start: ['אז', 'הנה'], capo: 1,
+      map: '2 Em;1 Bm 2 C;D 4 Em;Bm 3 C D>;2 Em Bm 4 C;2 D 4 Em;1 Bm 2 C D>;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm7;2 Em 2 D;2 Am 3 Bm;2 Cmaj7 2 D D>;;1 Em;2 Bm 3 C;4 Am 1 Em;2 Bm 3 Cmaj7;2 D 1;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm;2 Em 2 D;3 Am 2 Bm7;2 Cmaj7 2 D;;|Em Em;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm;2 Em 2 D;1 Am 4 Bm;2 Cmaj7 2 D;;|C D Em Bm Cmaj7 D Em Bm;;2 Em;1 Bm 2 C+C' }];
+    let laid = false;
+    db.songs.forEach(x => {
+      const L = LAYOUTS.find(l => l.title === x.title);
+      if (!L || !x.song || (x.fixes || []).includes(L.id)) return;
+      if (!x.song.capo && L.capo) x.song.capo = L.capo;
+      const s2 = E.applyMap(x.song, L.start, L.map);
+      if (s2) { x.song = s2; x.fixes = (x.fixes || []).concat(L.id); laid = true; }
+    });
+    if (laid) save();
     // songs saved before the line fix (one word per line): rebuild them
     let fixed = false;
     db.songs.forEach(x => { if (x.song && E.isWordPerLine(x.song)) { x.song = E.repair(x.song); fixed = true; } });

@@ -410,6 +410,103 @@
     return s2.blocks.length ? s2 : song;
   }
 
-  const api = { clean, isWordPerLine, repair, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
+  /* rebuild a saved song's lines from a known layout (words per line; "+" = chords after the last word belong to this line; "b" = gap) */
+  function songTokens(song) {
+    const out = [];
+    song.blocks.forEach(b => b.forEach(e => {
+      const ch = e.chords.filter(c => !c.f).slice().sort((x, y) => x.col - y.col);
+      if (e.row || e.lyric === null) { out.push({ row: ch.map(c => c.c) }); return; }
+      const ws = []; const re = /\S+/g; let m; while ((m = re.exec(e.lyric))) ws.push({ w: m[0], col: m.index });
+      let k = 0;
+      ws.forEach((w, i) => {
+        const endCol = i + 1 < ws.length ? ws[i + 1].col : w.col + w.w.length;
+        while (k < ch.length && ch[k].col < endCol) out.push({ c: ch[k++].c });
+        out.push({ w: w.w });
+      });
+      while (k < ch.length) out.push({ c: ch[k++].c });
+    }));
+    // "|" words and the chords around them form instrumental rows
+    const res = [];
+    for (let i = 0; i < out.length; i++) {
+      const t = out[i];
+      if (t.w && /^\|+$/.test(t.w)) {
+        const row = []; let j = i;
+        while (j < out.length && (out[j].c || (out[j].w && /^\|+$/.test(out[j].w)))) { if (out[j].c) row.push(out[j].c); j++; }
+        while (res.length && res[res.length - 1].c) row.unshift(res.pop().c);
+        res.push({ row }); i = j - 1; continue;
+      }
+      if (t.row && res.length && res[res.length - 1].row) { res[res.length - 1].row.push(...t.row); continue; }
+      res.push(t);
+    }
+    // a chord stuck on the first word right after an instrumental row belongs to the row
+    for (let i = 1; i + 2 < res.length; i++) {
+      if (res[i - 1].row && res[i].c) { res[i - 1].row.push(res[i].c); res.splice(i, 1); i--; }
+    }
+    return res;
+  }
+  function relayout(song, start, layout) {
+    const toks = songTokens(song);
+    const norm2 = w => lettersOnly(w);
+    let si = toks.findIndex((t, i) => t.w && norm2(t.w) === norm2(start[0]) && start.slice(1).every((s2, n) => { const nx = toks.slice(i + 1).filter(x => x.w)[n]; return nx && norm2(nx.w) === norm2(s2); }));
+    if (si === -1) return null;
+    while (si > 0 && toks[si - 1].c) si--;
+    let i = si; const out = [];
+    const take = n => {
+      const line = []; let pend = [];
+      while (line.length < n && i < toks.length) {
+        const t = toks[i++];
+        if (t.row) { if (t.row.length) out.push('| ' + t.row.join(' | ') + ' |'); continue; }
+        if (t.c) { pend.push(t.c); continue; }
+        line.push({ w: t.w, ch: pend }); pend = [];
+      }
+      return line;
+    };
+    for (const item of layout.split(',')) {
+      if (item === 'b') { out.push(''); continue; }
+      const line = take(parseInt(item, 10));
+      if (!line.length) break;
+      if (item.endsWith('+')) { const tail = []; while (i < toks.length && toks[i].c) tail.push(toks[i++].c); if (tail.length) line[line.length - 1].tail = tail; }
+      out.push(...wordsToLines(line));
+    }
+    // anything left after the known layout
+    const rest = []; let pend = [];
+    const flushRest = () => { if (rest.length) { out.push(''); splitWords(rest.splice(0)).forEach(seg => out.push(...wordsToLines(seg))); } };
+    while (i < toks.length) {
+      const t = toks[i++];
+      if (t.row) { flushRest(); if (t.row.length) out.push('| ' + t.row.join(' | ') + ' |'); continue; }
+      if (t.c) { pend.push(t.c); continue; }
+      rest.push({ w: t.w, ch: pend }); pend = [];
+    }
+    if (pend.length && rest.length) rest[rest.length - 1].tail = pend;
+    flushRest();
+    const s2 = clean(out.join('\n'), { capo: song.capo || null });
+    return s2.blocks.length ? s2 : null;
+  }
+
+  /* rebuild with a full map: lines of "N" (plain words), "Chord" (chord on the next word), "Chord>" (chord after the last word), "|A B" rows, "" gaps */
+  function applyMap(song, start, map) {
+    const words = songTokens(song).filter(t => t.w && !/^\|+$/.test(t.w)).map(t => t.w);
+    const n2 = w => lettersOnly(w);
+    const si = words.findIndex((w, i) => start.every((s2, k) => words[i + k] && n2(words[i + k]) === n2(s2)));
+    if (si === -1) return null;
+    let i = si; const out = [];
+    for (const ln of map.split(';')) {
+      if (!ln) { out.push(''); continue; }
+      if (ln[0] === '|') { out.push('| ' + ln.slice(1).split(' ').join(' | ') + ' |'); continue; }
+      const line = [];
+      for (const it of ln.split(' ')) {
+        if (/^\d+$/.test(it)) { for (let k = 0; k < +it && i < words.length; k++) line.push({ w: words[i++], ch: [] }); }
+        else if (it.endsWith('>')) { if (line.length) line[line.length - 1].tail = (line[line.length - 1].tail || []).concat(it.slice(0, -1).split('+')); }
+        else if (i < words.length) line.push({ w: words[i++], ch: it.split('+') });
+      }
+      if (!line.length) break;
+      out.push(...wordsToLines(line));
+    }
+    if (i < words.length) { out.push(''); for (let k = i; k < words.length; k += 6) out.push(words.slice(k, k + 6).join(' ')); }
+    const s2 = clean(out.join('\n'), { capo: song.capo || null });
+    return s2.blocks.length ? s2 : null;
+  }
+
+  const api = { clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
   if (typeof module !== 'undefined') module.exports = api; else root.CapoEngine = api;
 })(this);
