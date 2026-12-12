@@ -276,6 +276,66 @@
   }
   $('#fab').onclick = openAdd;
 
+  /* ---------- backup file: move songs between computer and phone ---------- */
+  function exportFile() {
+    const data = { app: 'capo', v: 1, date: new Date().toISOString(), songs: db.songs };
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const d = new Date(), name = 'capo-' + d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate() + '.json';
+    const file = (typeof File === 'function') ? new File([blob], name, { type: 'application/json' }) : null;
+    if (file && navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
+      navigator.share({ files: [file], title: 'גיבוי Capo' }).catch(() => { });
+      return;
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('הקובץ נשמר בהורדות');
+  }
+  function sameSong(a, b) {
+    if (a.url && b.url && a.url === b.url) return true;
+    return !!a.title && a.title === b.title && (a.artist || '') === (b.artist || '');
+  }
+  function importSongs(list) {
+    let added = 0, updated = 0;
+    list.forEach(s => {
+      if (!s || (!s.title && !s.song)) return;
+      const mine = db.songs.find(x => sameSong(x, s));
+      if (!mine) { db.songs.push(Object.assign({}, s, { id: uid() })); added++; return; }
+      // keep what is on this phone; only fill songs that have no chords here, or that are newer in the file
+      if (s.song && (!mine.song || (s.t || 0) > (mine.t || 0))) {
+        mine.song = s.song; mine.t = s.t || Date.now();
+        if (s.title) mine.title = s.title; if (s.artist) mine.artist = s.artist;
+        if (s.steps != null) mine.steps = s.steps; if (s.fixes) mine.fixes = s.fixes;
+        updated++;
+      }
+    });
+    save(); renderHome();
+    return { added, updated };
+  }
+  $('#backupFile').addEventListener('change', e => {
+    const f = e.target.files && e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => {
+      let data; try { data = JSON.parse(r.result); } catch (x) { data = null; }
+      const list = data && (Array.isArray(data) ? data : data.songs);
+      if (!Array.isArray(list)) { toast('זה לא קובץ גיבוי של Capo'); return; }
+      const res = importSongs(list);
+      closeSheet();
+      toast(res.added || res.updated ? 'נטענו ' + (res.added + res.updated) + ' שירים' : 'כל השירים כבר היו כאן', 3200);
+    };
+    r.readAsText(f);
+  });
+  $('#backupBtn').onclick = () => {
+    const n = db.songs.filter(s => s.song).length;
+    openSheet(`<div class="sh-t" style="font-size:22px;font-weight:800;margin:4px 6px 6px">גיבוי שירים</div>
+      <p style="color:var(--muted);margin:0 6px 18px;line-height:1.5">שומרים את השירים לקובץ, ופותחים את הקובץ במכשיר השני. שירים שכבר יש בו לא נמחקים.</p>
+      <button class="btn pri" id="bkSave">שמור ${n} שירים לקובץ</button>
+      <button class="btn sec2" id="bkLoad">טען שירים מקובץ</button>`, () => {
+      $('#bkSave').onclick = () => { exportFile(); };
+      $('#bkLoad').onclick = () => $('#backupFile').click();
+    });
+  };
+
   function showManual(ctx) {
     const m = $('#manual');
     if (!m) { openSheet('<h2>הדבקה ידנית</h2><div id="manual"></div>'); }
