@@ -144,9 +144,11 @@
         <p>פתח את השיר באתר, סמן והעתק את כל השיר, וחזור לכאן להדביק. אני אנקה ואסדר אותו.</p>
         ${cur.url ? `<button class="btn sec2" id="openSrc">${IC.ext} פתח ב${site ? '־' + esc(site.name) : 'אתר'}</button>` : ''}
         <button class="btn pri" id="pasteHere">${IC.paste} הדבק את השיר</button>
+        <div id="manual" style="margin-top:14px;text-align:right"></div>
       </div>`;
+      showManual({ songId: cur.id }, true);
       const o = $('#openSrc'); if (o) o.onclick = () => { setPending({ songId: cur.id, query: cur.title }); window.open(cur.url, '_blank', 'noopener'); };
-      $('#pasteHere').onclick = () => doPaste({ songId: cur.id });
+      $('#pasteHere').onclick = () => { const a = $('#pasteArea'); if (a) { a.scrollIntoView({ behavior: 'smooth', block: 'center' }); a.focus(); } else doPaste({ songId: cur.id }); };
       $('#dock').classList.add('hide');
       return;
     }
@@ -339,7 +341,7 @@
     });
   };
 
-  function showManual(ctx) {
+  function showManual(ctx, inline) {
     const m = $('#manual');
     if (!m) { openSheet('<h2>הדבקה ידנית</h2><div id="manual"></div>'); }
     const box = $('#manual');
@@ -347,7 +349,7 @@
     let pastedHtml = '';
     $('#pasteArea').addEventListener('paste', e => { try { pastedHtml = (e.clipboardData && e.clipboardData.getData('text/html')) || ''; } catch (x) { pastedHtml = ''; } });
     const mb = $('#manualBtn'); if (mb) mb.style.display = 'none';
-    setTimeout(() => $('#pasteArea').focus(), 300);
+    if (!inline) setTimeout(() => $('#pasteArea').focus(), 300);
     $('#doClean').onclick = () => { const q = $('#q'); if (q && q.value.trim()) ctx.query = q.value.trim(); handleText($('#pasteArea').value, ctx, pastedHtml); };
   }
 
