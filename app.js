@@ -514,23 +514,80 @@
     openSheet(`
       <h2>שיר חדש</h2>
       ${p && !p.songId ? `<div class="pending">${IC.paste}<span>חזרת מהאתר? אם העתקת את השיר, הדבק אותו בתיבה למטה.</span></div>` : ''}
-      <label class="field">${IC.search}<input id="q" type="search" enterkeyhint="search" placeholder="איזה שיר? שם השיר או הזמר" value="${esc(q)}" autocomplete="off"></label>
-      <button class="btn sec2" id="searchAll">${IC.search} חפש אקורדים בכל האתרים</button>
+      <div class="qwrap">
+        <label class="field">${IC.search}<input id="q" type="search" enterkeyhint="search" placeholder="איזה שיר? שם השיר או הזמר" value="${esc(q)}" autocomplete="off" autocorrect="off" spellcheck="false"><button type="button" class="qgo" id="searchAll" aria-label="חפש אקורדים">${IC.search}</button></label>
+        <div class="sugg" id="sugg" role="listbox"></div>
+      </div>
       <div class="or">ואז</div>
       <div id="manual"></div>
       <p class="hint">באתר: סמן את כל השיר והעתק. לא משנה אם נכנס גם טקסט מיותר, אני אנקה אותו.</p>
     `, () => {
       const inp = $('#q');
       const sb = $('#searchAll');
-      const upd = () => { sb.disabled = !inp.value.trim(); };
-      inp.addEventListener('input', upd); upd();
+      const box = $('#sugg');
+      // the search button shows only after a song was picked from the suggestions
+      const showGo = on => sb.classList.toggle('on', !!on);
+      showGo(!!q);
       if (!q) setTimeout(() => inp.focus(), 380);
-      sb.onclick = () => {
+      sb.onclick = e => {
+        e.preventDefault();
         const v = inp.value.trim(); if (!v) return;
         setPending({ query: v, site: '' });
         window.open(searchAll(v), '_blank', 'noopener');
       };
-      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+      const closeSugg = () => { box.innerHTML = ''; box.classList.remove('on'); };
+      const pick = it => {
+        inp.value = it.artist ? it.title + ' - ' + it.artist : it.title;
+        closeSugg(); inp.blur(); showGo(true);
+      };
+      const render = list => {
+        if (!list.length) { closeSugg(); return; }
+        box.innerHTML = list.map((it, i) => `<button type="button" class="sg" data-i="${i}"><b>${esc(it.title)}</b>${it.artist ? `<span>${esc(it.artist)}</span>` : ''}</button>`).join('');
+        box.classList.add('on');
+        box.querySelectorAll('.sg').forEach(b => { b.onpointerdown = ev => ev.preventDefault(); b.onclick = () => pick(list[+b.dataset.i]); });
+      };
+      const localHits = v => {
+        const k = norm(v); const seen = new Set(); const out = [];
+        (window.CAPO_SEED || []).concat(db.songs).forEach(x => {
+          if (!x.title || x.title === 'שיר חדש') return;
+          const t = norm(x.title), a = norm(x.artist || '');
+          if (!(t.includes(k) || a.includes(k) || (t + ' ' + a).includes(k))) return;
+          const id = t + '|' + a; if (seen.has(id)) return; seen.add(id);
+          out.push({ title: x.title, artist: x.artist || '' });
+        });
+        return out.slice(0, 3);
+      };
+      let timer = 0, reqN = 0;
+      inp.addEventListener('input', () => {
+        showGo(false);
+        const v = inp.value.trim();
+        clearTimeout(timer);
+        if (v.length < 2) { closeSugg(); return; }
+        const loc = localHits(v); render(loc);
+        const n = ++reqN;
+        timer = setTimeout(() => {
+          fetch('https://itunes.apple.com/search?media=music&entity=song&limit=8&country=IL&term=' + encodeURIComponent(v))
+            .then(r => r.json()).then(d => {
+              if (n !== reqN) return;
+              const seen = new Set(loc.map(x => norm(x.title) + '|' + norm(x.artist)));
+              const web = [];
+              (d.results || []).forEach(r => {
+                const title = String(r.trackName || '').replace(/\s*[\(\[](feat|ft|with|מתוך|live|remaster)[^\)\]]*[\)\]]/ig, '').trim();
+                const artist = String(r.artistName || '').trim();
+                const id = norm(title) + '|' + norm(artist);
+                if (!title || seen.has(id)) return; seen.add(id); web.push({ title, artist });
+              });
+              render(loc.concat(web).slice(0, 6));
+            }).catch(() => { });
+        }, 250);
+      });
+      inp.addEventListener('blur', () => setTimeout(closeSugg, 150));
+      inp.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const first = box.querySelector('.sg');
+        if (first) first.click(); else inp.blur();
+      });
       showManual({ query: inp.value.trim() }, true); // the paste box is always open
     });
   }
