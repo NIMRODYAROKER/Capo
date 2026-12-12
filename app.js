@@ -385,6 +385,7 @@
       const known = q.length >= 3 && (window.CAPO_SEED || []).concat(db.songs).find(x => x.title && E.lettersOnly(x.title).startsWith(q) && x.title !== 'שיר חדש');
       if (known) meta = { title: known.title, artist: known.artist || '' };
     }
+    if (meta.title && !meta.artist) { const k = E.lettersOnly(meta.title); const kn = (window.CAPO_SEED || []).find(x => E.lettersOnly(x.title) === k); if (kn) meta = { title: meta.title, artist: kn.artist }; }
     if (s && meta.title) { s.title = meta.title; if (meta.artist) s.artist = meta.artist; }
     if (!s) {
       let title = meta.title || '', artist = meta.artist || '';

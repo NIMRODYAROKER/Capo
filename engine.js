@@ -58,7 +58,7 @@
       if (!m || (m[1] && /\s(של|-|–)\s/.test(m[1]))) continue;
       const title = (m[1] || ne[i + 1] || '').trim();
       let nxt = m[1] ? ne[i + 1] : ne[i + 2];
-      if (nxt) nxt = nxt.replace(/^[-–]\s*/, '');
+      if (nxt) nxt = nxt.replace(/^[\s\-–—‑]+/, '');
       if (!title || title.length > 50 || isChordLine(title)) continue;
       const artist = nxt && nxt.length <= 40 && !isJunk(nxt) && !isChordLine(nxt) && !/[:|]/.test(nxt) ? nxt : '';
       return { title, artist };
