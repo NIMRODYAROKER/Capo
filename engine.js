@@ -352,11 +352,27 @@
     const tl = textMeta(doc);
     return { text: out.join('\n'), capo: findCapo(tl), origChords: null, meta: detectMeta(tl) };
   }
+  /* Tab4U: rows of <td class="chords"> and <td class="song">, read in order (a one-word lyric line fooled the generic reader) */
+  function fromTab4uRows(doc) {
+    const tds = [...doc.querySelectorAll('td')].filter(td => /(^|\s)(chords|song)(\s|$)/.test(td.getAttribute('class') || ''));
+    if (tds.filter(td => /(^|\s)chords(\s|$)/.test(td.getAttribute('class'))).length < 2 || !tds.some(td => /(^|\s)song(\s|$)/.test(td.getAttribute('class')))) return null;
+    const out = []; let prevTable = null;
+    const gap = () => { if (out.length && out[out.length - 1] !== '') out.push(''); };
+    tds.forEach(td => {
+      const t = td.closest('table'); if (prevTable && t !== prevTable) gap(); prevTable = t;
+      const s = td.textContent.replace(/\u00a0/g, ' ').replace(/[\t\r\n]+/g, '').replace(/\s+$/, '');
+      if (td.querySelector('.titLine')) { gap(); out.push(s.trim()); return; }
+      out.push(s);
+    });
+    if (!out.some(l => l.trim())) return null;
+    const tl = textMeta(doc);
+    return { text: out.join('\n'), capo: findCapo(tl), origChords: null, meta: detectMeta(tl) };
+  }
   function fromHtml(html) {
     if (!html || typeof DOMParser === 'undefined') return null;
     let doc; try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (e) { return null; }
     const cls = n => (n.getAttribute && n.getAttribute('class')) || '';
-    const byClass = fromNagnuClasses(doc) || fromNeginaClasses(doc);
+    const byClass = fromNagnuClasses(doc) || fromNeginaClasses(doc) || fromTab4uRows(doc);
     if (byClass) return byClass;
     const lineEls = findLines(doc);
     if (!lineEls.length) return null;
