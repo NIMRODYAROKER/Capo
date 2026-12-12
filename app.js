@@ -86,11 +86,16 @@
 
   /* ---------- home ---------- */
   function renderHome() {
-    // by site, top to bottom; Tab4U last
+    // grouped by site, top to bottom; Tab4U last
     const SITE_ORDER = ['', 'נגנו', 'נגינה', 'Ultimate Guitar', 'Tab4U'];
-    const so = x => { const i = SITE_ORDER.indexOf(x.site || ''); return i < 0 ? 0 : i; };
-    const saved = db.songs.filter(s => s.song).sort((a, b) => so(a) - so(b) || (b.t || 0) - (a.t || 0));
-    const links = db.songs.filter(s => !s.song).sort((a, b) => so(a) - so(b) || (a.title || '').localeCompare(b.title || '', 'he'));
+    const siteOf = x => {
+      if (x.site) return x.site;
+      if (x.url) { const u = x.url.toLowerCase(); if (u.includes('tab4u')) return 'Tab4U'; if (u.includes('nagnu')) return 'נגנו'; if (u.includes('negina')) return 'נגינה'; if (u.includes('ultimate-guitar')) return 'Ultimate Guitar'; }
+      const k = E.lettersOnly(x.title || ''); const kn = (window.CAPO_SEED || []).find(z => E.lettersOnly(z.title) === k);
+      return kn ? kn.site : '';
+    };
+    const so = x => { const i = SITE_ORDER.indexOf(siteOf(x)); return i < 0 ? 0 : i; };
+    const saved = db.songs.filter(s => s.song);
     $('#count').textContent = db.songs.length + ' שירים · ' + saved.length + ' עם אקורדים שמורים';
     let h = '', n = 0;
     const row = s => {
@@ -98,10 +103,12 @@
       return `<button class="row${s.song ? ' has' : ''}" data-id="${s.id}" style="animation-delay:${d}ms">
         <span class="ic">${s.song ? IC.note : IC.link}</span>
         <span class="rt"><b>${esc(s.title || 'שיר בלי שם')}</b><span>${esc(s.artist || '')}</span></span>
-        <span class="tag">${s.song ? 'שמור' : esc(s.site || '')}</span></button>`;
+        <span class="tag">${s.song ? 'שמור' : esc(siteOf(s))}</span></button>`;
     };
-    if (saved.length) h += `<div class="sec">השירים שלי</div><div class="list">${saved.map(row).join('')}</div>`;
-    if (links.length) h += `<div class="sec">קישורים מהצ'אט</div><div class="list">${links.map(row).join('')}</div>`;
+    SITE_ORDER.forEach((site, i) => {
+      const group = db.songs.filter(x => so(x) === i).sort((a, b) => (b.song ? 1 : 0) - (a.song ? 1 : 0) || (a.title || '').localeCompare(b.title || '', 'he'));
+      if (group.length) h += `<div class="sec">${site ? esc(site) : 'השירים שלי'}</div><div class="list">${group.map(row).join('')}</div>`;
+    });
     if (!db.songs.length) h = `<div class="empty"><h3>עוד אין שירים</h3><p>לחץ על הפלוס למטה כדי להוסיף את השיר הראשון.</p></div>`;
     $('#lists').innerHTML = h;
   }
