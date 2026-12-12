@@ -6,7 +6,7 @@ const MAX_SONG = 200 * 1024;      // גודל מקסימלי לשיר אחד
 const MAX_SONGS = 3000;           // מספר שירים מקסימלי
 const MAX_BATCH = 400;            // שירים בבקשה אחת
 const PBKDF2_ITER = 100000;
-const SESSION_DAYS = 365;
+const SESSION_DAYS = 90;           // כניסה פגה אחרי 90 יום בלי שימוש
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, created INTEGER NOT NULL)`,
@@ -42,6 +42,7 @@ function json(req, data, status = 200) {
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
+      'strict-transport-security': 'max-age=31536000; includeSubDomains',
       'content-security-policy': "default-src 'none'; frame-ancestors 'none'"
     }, cors(req))
   });
