@@ -118,7 +118,7 @@
   let cur = null, steps = 0;
   function openSong(id) {
     cur = db.songs.find(s => s.id === id); if (!cur) return;
-    steps = cur.steps || 0; stopScroll();
+    steps = startSteps(cur); stopScroll();
     renderSong();
     $('#home').classList.add('off-fwd'); $('#song').classList.remove('off-fwd', 'off-back');
     $('#song').setAttribute('aria-hidden', 'false'); $('#song').scrollTop = 0;
@@ -160,7 +160,8 @@
       return;
     }
     $('#dock').classList.remove('hide');
-    $('#tVal').textContent = steps > 0 ? '+' + steps : steps;
+    const tone = toneOf();
+    $('#tVal').textContent = tone > 0 ? '+' + tone : tone;
     const flat = E.usesFlats(cur.song);
     const tc = c => esc(E.transposeChord(c, steps, flat));
     let anyFill = false;
@@ -183,12 +184,47 @@
       });
       return `<div class="ln hc" dir="${dir}">${out}</div>`;
     }).join('') + '</div>').join('');
-    const capoHtml = cur.song.capo ? `<div class="capo"><b>קאפו</b> שריג ${cur.song.capo}</div>` : '';
+    const cn = capoNow(), easyOn = cur.mode !== 'manual';
+    const capoTxt = cn ? `<b>קאפו</b> שריג ${cn}` : tone > 0 ? `<b>בלי קאפו</b> גבוה מהמקור` : `<b>בלי קאפו</b>`;
+    const capoHtml = `<div class="capobar"><div class="capo">${capoTxt}</div><button class="easy${easyOn ? ' on' : ''}" id="easyBtn">${easyOn ? 'גרסה קלה' : 'רגיל'}</button></div>`;
     $('#sBody').innerHTML = capoHtml + (anyFill ? '<div class="legend"><i></i>אקורדים בצבע הזה הושלמו אוטומטית</div>' : '') + `<div class="chordsheet" style="--fs:${db.font}px">${html}</div>`;
   }
 
-  /* transpose */
-  function setSteps(n) { if (n > 6) n -= 12; if (n < -6) n += 12; steps = n; cur.steps = steps; save(); renderSong(); }
+  /* transpose + capo: tone = distance of the shown chords from the real key; capo = what keeps the real sound */
+  const capo0 = () => (cur && cur.song && cur.song.capo) || 0;
+  const toneOf = () => steps - capo0();
+  const capoNow = () => { const t = toneOf(); return t < 0 ? -t : 0; };
+  function chordCost(c, d) {
+    const m = c.replace(/[()*]/g, '').match(/^([A-G](?:#|b|♯|♭)?)(.*?)(?:\/.*)?$/); if (!m) return null;
+    const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+    const i0 = NAMES.indexOf(E.transposeChord(m[1], 0).replace('♯', '#').replace('♭', 'b')), base = i0 < 0 ? ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'].indexOf(m[1].replace('♭', 'b')) : i0;
+    if (base < 0) return null;
+    const r = NAMES[(base + d + 120) % 12], q = m[2];
+    const minor = /^m(?!aj)/.test(q), ext = q.replace(/^m(?!aj)/, '');
+    const MAJ = { C: 0, D: 0, E: 0, G: 0, A: 0, F: 2, B: 2.5, 'A#': 2.5 }, MIN = { A: 0, E: 0, D: 0, B: 1.5, 'F#': 2, C: 2.5, G: 2.5 };
+    let cost = minor ? (r in MIN ? MIN[r] : 3) : (r in MAJ ? MAJ[r] : 3);
+    if (ext) cost += /^(7|maj7|sus2|sus4|sus|2|4|add9|6|9)$/.test(ext) ? 0.2 : 0.6;
+    return cost;
+  }
+  function easySteps(song) {
+    const c0 = song.capo || 0; let best = c0, bestScore = Infinity;
+    for (let t = 0; t >= -7; t--) {
+      const d = t + c0; let sum = 0, n = 0;
+      song.blocks.forEach(b => b.forEach(e => e.chords.forEach(ch => { const k = chordCost(ch.c, d); if (k != null) { sum += k; n++; } })));
+      if (!n) return c0;
+      const score = sum / n + 0.08 * (-t);
+      if (score < bestScore - 0.001) { bestScore = score; best = d; }
+    }
+    return best;
+  }
+  function startSteps(s) { return !s.song ? 0 : s.mode === 'manual' ? (s.steps || 0) : easySteps(s.song); }
+  function setSteps(n) { let t = n - capo0(); while (t > 4) t -= 12; while (t < -7) t += 12; steps = t + capo0(); cur.steps = steps; cur.mode = 'manual'; save(); renderSong(); }
+  $('#sBody').addEventListener('click', e => {
+    if (!e.target.closest('#easyBtn')) return;
+    if (cur.mode === 'manual') { delete cur.mode; steps = easySteps(cur.song); }
+    else { cur.mode = 'manual'; steps = capo0(); }
+    cur.steps = steps; save(); renderSong();
+  });
   $('#tUp').onclick = () => setSteps(steps + 1);
   $('#tDown').onclick = () => setSteps(steps - 1);
 
@@ -225,7 +261,7 @@
   /* share / copy */
   function songText(withTitle) {
     const body = E.toText(cur.song, steps);
-    const capo = cur.song.capo ? 'קאפו: שריג ' + cur.song.capo + '\n\n' : '';
+    const capo = capoNow() ? 'קאפו: שריג ' + capoNow() + '\n\n' : '';
     return withTitle ? [cur.title, cur.artist].filter(Boolean).join(' – ') + '\n' + (capo ? capo : '\n') + body : capo + body;
   }
   async function copyText(t) {
@@ -316,7 +352,7 @@
       if (s.song && (!mine.song || (s.t || 0) > (mine.t || 0))) {
         mine.song = s.song; mine.t = s.t || Date.now();
         if (s.title) mine.title = s.title; if (s.artist) mine.artist = s.artist;
-        if (s.steps != null) mine.steps = s.steps; if (s.fixes) mine.fixes = s.fixes;
+        if (s.steps != null) mine.steps = s.steps; if (s.mode) mine.mode = s.mode; else delete mine.mode; if (s.fixes) mine.fixes = s.fixes;
         updated++;
       }
     });
@@ -409,10 +445,10 @@
       db.songs.push(s);
     }
     delete song.meta;
-    s.song = song; s.t = Date.now(); s.steps = 0;
+    s.song = song; s.t = Date.now(); s.steps = 0; delete s.mode;
     save(); setPending(null); closeSheet();
     const st = E.stats(song);
-    if (cur && cur.id === s.id) { steps = 0; renderSong(); wake(true); } else { renderHome(); openSong(s.id); }
+    if (cur && cur.id === s.id) { steps = startSteps(s); renderSong(); wake(true); } else { renderHome(); openSong(s.id); }
     toast(st.filled ? `השיר מסודר. השלמתי אקורדים ב־${st.filled} שורות` : 'השיר מסודר ושמור', 3200);
     if (s.title === 'שיר חדש') setTimeout(() => editSong(true), 900);
   }
