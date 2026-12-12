@@ -310,11 +310,50 @@
     const om = allText.match(/אקורדים בשיר\s*:?\s*([A-G][^\n]*?)(?=\s*(?:הסר|\n|$))/);
     return { text: out.join('\n'), capo: findCapo(textMeta(doc)), origChords: om ? om[1].split(/[,\s]+/).filter(isChordToken) : null, meta: detectMeta(textMeta(doc)) };
   }
+  /* נגינה: a line is a row of "phrase" boxes (chord + piece of text); spaces inside the text mark where words end */
+  function fromNeginaClasses(doc) {
+    const C = (el, re) => re.test((el.getAttribute && el.getAttribute('class')) || '');
+    const isPh = el => C(el, /(^|\s)phrase(\s|$)/);
+    const isCl = el => C(el, /phrase-cluster/);
+    const lines = [...doc.querySelectorAll('div,p,li')].filter(el => [...el.children].some(k => isPh(k) || isCl(k)));
+    if (lines.length < 3) return null;
+    const out = [];
+    lines.forEach(line => {
+      const segs = [];
+      [...line.children].forEach(k => {
+        (isCl(k) ? [...k.children].filter(isPh) : isPh(k) ? [k] : []).forEach(ph => {
+          const chEl = [...ph.children].find(x => C(x, /(^|\s)chord(\s|$)/));
+          const lyEl = [...ph.children].find(x => C(x, /(^|\s)lyric(\s|$)/));
+          let t = '';
+          if (lyEl) { const c = lyEl.cloneNode(true); c.querySelectorAll('.gutter,h1,h2,h3,h4').forEach(x => x.remove()); t = c.textContent.replace(/\*/g, ''); }
+          const head = lyEl && lyEl.querySelector('h1,h2,h3,h4');
+          segs.push({ c: chEl ? chEl.textContent.trim() : '', t, head: !!head });
+        });
+      });
+      if (segs.some(g => g.head)) { if (out.length && out[out.length - 1] !== '') out.push(''); return; }
+      const chs = segs.filter(g => g.c && isChordToken(g.c));
+      if (!segs.some(g => g.t.trim())) { if (chs.length) out.push(chs.map(g => g.c).join('   ')); return; }
+      let lyric = '', cl = '';
+      segs.forEach(g => {
+        let t = g.t.replace(/\s+/g, ' ');
+        if ((!lyric || lyric.endsWith(' ')) && t.startsWith(' ')) t = t.slice(1);
+        if (g.c && isChordToken(g.c)) { const col = Math.max(lyric.length, cl.length ? cl.length + 1 : 0); cl = cl.padEnd(col, ' ') + g.c; }
+        lyric += t;
+      });
+      lyric = lyric.trimEnd();
+      if (!lyric.trim()) return;
+      if (cl) out.push(cl); out.push(lyric);
+    });
+    while (out.length && out[0] === '') out.shift();
+    if (!out.some(l => l.trim())) return null;
+    const tl = textMeta(doc);
+    return { text: out.join('\n'), capo: findCapo(tl), origChords: null, meta: detectMeta(tl) };
+  }
   function fromHtml(html) {
     if (!html || typeof DOMParser === 'undefined') return null;
     let doc; try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (e) { return null; }
     const cls = n => (n.getAttribute && n.getAttribute('class')) || '';
-    const byClass = fromNagnuClasses(doc);
+    const byClass = fromNagnuClasses(doc) || fromNeginaClasses(doc);
     if (byClass) return byClass;
     const lineEls = findLines(doc);
     if (!lineEls.length) return null;

@@ -349,6 +349,7 @@
   }
 
   async function doPaste(ctx) {
+    showManual(ctx); return; // always the paste box: reading the clipboard by itself doesn't work well on the phone
     let text = '', html = '';
     try {
       const items = await navigator.clipboard.read();
