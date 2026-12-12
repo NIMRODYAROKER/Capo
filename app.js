@@ -155,7 +155,8 @@
       });
       return `<div class="ln hc" dir="${dir}">${out}</div>`;
     }).join('') + '</div>').join('');
-    $('#sBody').innerHTML = (anyFill ? '<div class="legend"><i></i>אקורדים בצבע הזה הושלמו אוטומטית</div>' : '') + `<div class="chordsheet" style="--fs:${db.font}px">${html}</div>`;
+    const capoHtml = cur.song.capo ? `<div class="capo"><b>קאפו</b> שריג ${cur.song.capo}</div>` : '';
+    $('#sBody').innerHTML = capoHtml + (anyFill ? '<div class="legend"><i></i>אקורדים בצבע הזה הושלמו אוטומטית</div>' : '') + `<div class="chordsheet" style="--fs:${db.font}px">${html}</div>`;
   }
 
   /* transpose */
@@ -196,7 +197,8 @@
   /* share / copy */
   function songText(withTitle) {
     const body = E.toText(cur.song, steps);
-    return withTitle ? [cur.title, cur.artist].filter(Boolean).join(' – ') + '\n\n' + body : body;
+    const capo = cur.song.capo ? 'קאפו: שריג ' + cur.song.capo + '\n\n' : '';
+    return withTitle ? [cur.title, cur.artist].filter(Boolean).join(' – ') + '\n' + (capo ? capo : '\n') + body : capo + body;
   }
   async function copyText(t) {
     try { await navigator.clipboard.writeText(t); return true; } catch (e) {
@@ -263,24 +265,39 @@
     if (!m) { openSheet('<h2>הדבקה ידנית</h2><div id="manual"></div>'); }
     const box = $('#manual');
     box.innerHTML = `<textarea class="paste" id="pasteArea" placeholder="הדבק כאן את השיר"></textarea><button class="btn pri" id="doClean" style="margin-top:12px">סדר את השיר</button>`;
+    let pastedHtml = '';
+    $('#pasteArea').addEventListener('paste', e => { try { pastedHtml = (e.clipboardData && e.clipboardData.getData('text/html')) || ''; } catch (x) { pastedHtml = ''; } });
     const mb = $('#manualBtn'); if (mb) mb.style.display = 'none';
     setTimeout(() => $('#pasteArea').focus(), 300);
-    $('#doClean').onclick = () => { const q = $('#q'); if (q && q.value.trim()) ctx.query = q.value.trim(); handleText($('#pasteArea').value, ctx); };
+    $('#doClean').onclick = () => { const q = $('#q'); if (q && q.value.trim()) ctx.query = q.value.trim(); handleText($('#pasteArea').value, ctx, pastedHtml); };
   }
 
   async function doPaste(ctx) {
-    let text = '';
-    try { text = await navigator.clipboard.readText(); } catch (e) { text = ''; }
+    let text = '', html = '';
+    try {
+      const items = await navigator.clipboard.read();
+      for (const it of items) {
+        if (!html && it.types.includes('text/html')) html = await (await it.getType('text/html')).text();
+        if (!text && it.types.includes('text/plain')) text = await (await it.getType('text/plain')).text();
+      }
+    } catch (e) { }
+    if (!text && !html) { try { text = await navigator.clipboard.readText(); } catch (e) { text = ''; } }
+    if (!text && html) text = ' ';
     if (!text || !text.trim()) {
       toast('לא הצלחתי לקרוא מההעתקה. הדבק כאן ידנית');
       showManual(ctx); return;
     }
-    handleText(text, ctx);
+    handleText(text, ctx, html);
   }
 
-  function handleText(text, ctx) {
-    if (!text || !text.trim()) { toast('אין טקסט להדביק'); return; }
-    const song = E.clean(text);
+  function handleText(text, ctx, html) {
+    let song = null;
+    const st0 = html ? E.fromHtml(html) : null;
+    if (st0) { song = E.clean(st0.text, { capo: st0.capo, origChords: st0.origChords }); if (!song.blocks.length) song = null; }
+    if (!song) {
+      if (!text || !text.trim()) { toast('אין טקסט להדביק'); return; }
+      song = E.clean(text);
+    }
     if (!song.blocks.length) { toast('לא מצאתי אקורדים בטקסט. נסה להעתיק שוב את כל השיר', 3600); return; }
     let s = ctx.songId ? db.songs.find(x => x.id === ctx.songId) : null;
     const meta = song.meta || {};
@@ -330,13 +347,16 @@
     openSheet(`<h2>עריכה</h2>
       <div class="lbl">שם השיר</div><label class="field"><input id="eT" value="${esc(cur.title)}"></label>
       <div class="lbl">זמר / להקה</div><label class="field"><input id="eA" value="${esc(cur.artist)}"></label>
+      ${cur.song && !namesOnly ? `<div class="lbl">קאפו (מספר שריג, 0 = בלי קאפו)</div><label class="field"><input id="eC" type="number" inputmode="numeric" min="0" max="11" value="${cur.song.capo || 0}"></label>` : ''}
       ${cur.song && !namesOnly ? `<div class="lbl">אקורדים ומילים</div><textarea class="paste" id="eB" style="min-height:260px;font-family:ui-monospace,Menlo,monospace;font-size:14px;white-space:pre;overflow-x:auto">${esc(E.toText(cur.song, 0))}</textarea>` : ''}
       <button class="btn pri" id="eSave" style="margin-top:16px">שמור</button>`, () => {
       if (namesOnly) setTimeout(() => $('#eT').select(), 350);
       $('#eSave').onclick = () => {
         cur.title = $('#eT').value.trim() || cur.title; cur.artist = $('#eA').value.trim();
         const b = $('#eB');
-        if (b) { const s = E.clean(b.value); if (s.blocks.length) { delete s.meta; cur.song = s; } }
+        const capo = $('#eC') ? Math.max(0, Math.min(11, parseInt($('#eC').value, 10) || 0)) : (cur.song && cur.song.capo) || 0;
+        if (b) { const s = E.clean(b.value, { capo: capo || null }); if (s.blocks.length) { delete s.meta; cur.song = s; } }
+        if (cur.song) { if (capo) cur.song.capo = capo; else delete cur.song.capo; }
         save(); closeSheet(); renderSong(); toast('נשמר');
       };
     });

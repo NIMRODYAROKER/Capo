@@ -4,7 +4,7 @@
   const SEP = /^(\||\|\||-+|–|—|\/|\.+|:|x\d|X\d|\(x\d\)|\(X\d\)|×\d|\d+x|%|,|\(|\))$/;
   const LABEL = /^(\[?[^\s\]]{0,14}[:\]]|intro:?|outro:?|פתיחה:?|סיום:?|מעבר:?|פזמון:?|בית:?|ברידג'?:?|אינטרו:?|chorus:?|verse:?|bridge:?)$/i;
   const SECTION = /^\s*[\[(]?\s*(intro|verse|chorus|pre-?chorus|bridge|outro|interlude|solo|instrumental|hook|refrain|coda|ending|פתיחה|בית|פזמון|מעבר|גשר|סיום|סולו|אינטרו|ברידג'|קודה|פרי ?פזמון)\s*\d*\s*[\])]?\s*:?\s*(x\s?\d)?\s*$/i;
-  const JUNK_STRONG = ['גלילה אוטומטית', 'שנה טון', 'החלף טון', 'טון:', 'מועדפים', 'הוסף ל', 'צפיות', 'דירוג', 'נכתב ע', 'עודכן', 'תגובות', 'נוסף ע', 'מילים:', 'מילים ולחן', 'לחן:', 'ביצוע:', 'אלבום:', 'עיבוד:', 'קאפו', 'גרסה קלה', 'גרסה מקורית', 'גרסאות', 'וידאו', 'ווידאו', 'שירים נוספים', 'כל השירים', 'עוד שירים', 'הרשמה', 'התחבר', 'פרסומת', 'כל הזכויות', 'זכויות יוצרים', 'טאב4יו', 'נגנו', 'אקורדים', 'טאבים', 'לימוד נגינה', 'מצב לילה', 'גודל גופן', 'אפליקציה',
+  const JUNK_STRONG = ['גלילה אוטומטית', 'שנה טון', 'החלף טון', 'טון:', 'מועדפים', 'הוסף ל', 'צפיות', 'דירוג', 'נכתב ע', 'עודכן', 'תגובות', 'נוסף ע', 'מילים:', 'מילים ולחן', 'לחן:', 'ביצוע:', 'אלבום:', 'עיבוד:', 'קאפו', 'גרסה קלה', 'גרסה מקורית', 'גרסאות', 'וידאו', 'ווידאו', 'שירים נוספים', 'איך השיר', 'דיווח על טעות', 'אולי תאהבו', 'נגן האקורדים', 'טון נוח', 'למקור', 'הסר פרסומות', 'כל השירים', 'עוד שירים', 'הרשמה', 'התחבר', 'פרסומת', 'כל הזכויות', 'זכויות יוצרים', 'טאב4יו', 'נגנו', 'אקורדים', 'טאבים', 'לימוד נגינה', 'מצב לילה', 'גודל גופן', 'אפליקציה',
     'tab4u', 'nagnu', 'negina', 'ultimate guitar', 'ultimate-guitar', 'capo', 'tuning', 'difficulty', 'key:', 'author', 'chords by', 'tab by', 'transpose', 'autoscroll', 'auto scroll', 'font size', 'rating', 'views', 'favorites', 'strumming', 'chords:', 'chord diagrams', 'copyright', 'all rights', 'last update', 'simplify', 'spotify', 'youtube', 'play along', 'advertisement', 'more versions', 'e a d g b e', 'bpm', 'official'];
   const JUNK_WEAK = ['גלילה', 'הגדל', 'הקטן', 'הדפס', 'הדפסה', 'שתף', 'שיתוף', 'תגובה', 'סולם', 'קליפ', 'אמנים', 'אומנים', 'כניסה', 'חיפוש', 'דווח', 'דיווח', 'נגינה', 'הצג', 'הסתר', 'אצבעות', 'מקצב', 'פריטה', 'הורד', 'עבור ל', 'שירים של',
     'print', 'report', 'tabs', 'pro', 'download', 'sign up', 'log in', 'login', 'comments', 'edit', 'save', 'share', 'speed', 'listen', 'related', 'standard', 'chords', 'tab', 'ukulele', 'guitar', 'piano', 'video'];
@@ -66,9 +66,13 @@
 
   /* Turn pasted text into a song structure:
      { blocks: [ [ {chords:[{c,col,f}], lyric:string|null} ] ] } */
-  function clean(raw) {
+  function clean(raw, opts) {
+    opts = opts || {};
     let lines = norm(raw).split(/\r?\n/).map(norm);
     const meta = detectMeta(lines);
+    const capoText = findCapo(lines);
+    const origChords = opts.origChords || findOrigChords(lines);
+    lines = unwordify(lines);
     // classify
     let rows = lines.map(l => {
       const t = l.trim();
@@ -123,7 +127,143 @@
     flush();
     const song = { blocks, meta };
     fill(song);
+    let capo = opts.capo != null ? opts.capo : capoText;
+    if (capo == null && origChords) capo = capoFromOriginal(song, origChords);
+    if (capo) song.capo = capo;
     return song;
+  }
+
+  /* ---------- capo ---------- */
+  const HEB_NUM = { 'ראשון': 1, 'שני': 2, 'שלישי': 3, 'רביעי': 4, 'חמישי': 5, 'שישי': 6, 'שביעי': 7, 'שמיני': 8, 'תשיעי': 9 };
+  function findCapo(lines) {
+    for (const raw of lines.slice(0, 80)) {
+      const l = raw.trim(); if (!l || l.length > 60) continue;
+      let m = l.match(/(?:קאפו|capo)[^\d\n]{0,16}(\d{1,2})/i) || l.match(/(\d{1,2})[^\d\n]{0,6}(?:קאפו|capo)/i);
+      if (m) { const n = +m[1]; if (n >= 1 && n <= 11) return n; }
+      m = l.match(/(?:קאפו|capo)[^\n]{0,16}?(ראשון|שני|שלישי|רביעי|חמישי|שישי|שביעי|שמיני|תשיעי)/i);
+      if (m) return HEB_NUM[m[1]];
+    }
+    return null;
+  }
+  function findOrigChords(lines) {
+    for (const raw of lines.slice(0, 120)) {
+      const m = raw.match(/אקורדים בשיר\s*:?\s*(.+)$/);
+      if (m) { const list = m[1].split(/[,\s]+/).filter(isChordToken); if (list.length) return list; }
+    }
+    return null;
+  }
+  function chordKey(c) {
+    const m = c.replace(/[()*]/g, '').match(/^([A-G](?:#|b|♯|♭)?)(.*?)(?:\/.*)?$/); if (!m) return null;
+    const i = noteIdx(m[1]); if (i < 0) return null;
+    return { i, q: m[2] };
+  }
+  // site shows easy-key chords; "chords in song" lists the original key -> the gap is the capo
+  function capoFromOriginal(song, orig) {
+    const shown = []; eachChord(song, c => { const k = chordKey(c.c); if (k && !shown.some(x => x.i === k.i && x.q === k.q)) shown.push(k); });
+    const want = orig.map(chordKey).filter(Boolean);
+    if (!shown.length || !want.length) return null;
+    const has = (arr, k) => arr.some(x => x.i === k.i && x.q === k.q);
+    for (let d = 0; d < 12; d++) {
+      const moved = shown.map(k => ({ i: (k.i + d) % 12, q: k.q }));
+      const hit = moved.filter(k => has(want, k)).length;
+      if (hit >= Math.max(2, Math.ceil(Math.min(moved.length, want.length) * 0.8))) return d >= 1 && d <= 7 ? d : null;
+    }
+    return null;
+  }
+
+  /* ---------- sites that put every word on its own line (נגנו) ---------- */
+  function unwordify(lines) {
+    const ne = lines.filter(l => l.trim());
+    if (ne.length < 30) return lines;
+    const single = ne.filter(l => !/\s/.test(l.trim())).length;
+    if (single / ne.length < 0.8) return lines;
+    // start at the first chord, stop at junk after the last chord
+    const first = lines.findIndex(l => isChordToken(l.trim()));
+    if (first === -1) return lines;
+    let lastC = -1; lines.forEach((l, i) => { if (isChordToken(l.trim())) lastC = i; });
+    const sec = lines.findIndex((l, i) => i < lastC && SECTION.test(l.trim()));
+    let start = first; if (sec !== -1 && sec < first + 40) start = sec; else while (start > 0 && lines[start - 1].trim() && !isJunk(lines[start - 1]) && !SECTION.test(lines[start - 1].trim()) && first - start < 3) start--;
+    let end = lastC + 1; while (end < lines.length && lines[end].trim() && !isJunk(lines[end]) && end - lastC < 4) end++;
+    const toks = lines.slice(start, end).map(l => l.trim());
+    const out = []; let words = [], pend = [], row = null;
+    const flushLine = () => {
+      if (pend.length && words.length) { words[words.length - 1].tail = (words[words.length - 1].tail || []).concat(pend); pend = []; }
+      if (words.length) out.push(...wordsToLines(words));
+      else if (pend.length) out.push(pend.join('   '));
+      words = []; pend = [];
+    };
+    const flushRow = () => { if (row && row.some(isChordToken)) out.push(row.join(' ')); row = null; };
+    for (let k = 0; k < toks.length; k++) {
+      const t = toks[k];
+      if (!t) { flushRow(); flushLine(); continue; }
+      if (SECTION.test(t)) { flushRow(); flushLine(); out.push(''); continue; }
+      if (/^\|+$/.test(t)) { flushLine(); row = row || []; row.push('|'); continue; }
+      if (isChordToken(t)) {
+        if (row) { row.push(t); continue; }
+        if (words.length >= 4) flushLine();
+        pend.push(t); continue;
+      }
+      if (row) { flushRow(); out.push(''); }
+      words.push({ w: t, ch: pend }); pend = [];
+      if (words.length >= 9) flushLine();
+    }
+    flushRow(); flushLine();
+    return lines.slice(0, start).filter(l => !isChordLine(l)).concat([''], out, [''], lines.slice(end));
+  }
+  function wordsToLines(words) {
+    let lyric = '', chordLine = '';
+    const put = (c, col) => { col = Math.max(col, chordLine.length ? chordLine.length + 1 : 0); chordLine = chordLine.padEnd(col, ' ') + c; };
+    words.forEach(o => {
+      const col = lyric.length ? lyric.length + 1 : 0;
+      lyric += (lyric.length ? ' ' : '') + o.w;
+      (o.ch || []).forEach(c => put(c, col));
+      (o.tail || []).forEach(c => put(c, lyric.length + 1));
+    });
+    return chordLine ? [chordLine, lyric] : [lyric];
+  }
+
+  /* ---------- structured HTML from the clipboard (נגנו and similar) ---------- */
+  function fromHtml(html) {
+    if (!html || typeof DOMParser === 'undefined') return null;
+    let doc; try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (e) { return null; }
+    const cls = n => (n.getAttribute && n.getAttribute('class')) || '';
+    const lineEls = [...doc.querySelectorAll('[class*="LyricLine"]')];
+    if (!lineEls.length || !doc.querySelector('[data-chord]')) return null;
+    const allText = doc.body ? doc.body.textContent : '';
+    const out = [];
+    const capo = findCapo(allText.split(/\n/));
+    const om = allText.match(/אקורדים בשיר\s*:?\s*([A-G][^\n]*?)(?=\s*(?:הסר|\n|$))/);
+    const origChords = om ? om[1].split(/[,\s]+/).filter(isChordToken) : null;
+    let prevBlock = null;
+    lineEls.forEach(line => {
+      const block = line.closest('[class*="Block"]') || line.parentElement;
+      const label = block && block !== prevBlock ? block.querySelector('[class*="PartLabel"]') : null;
+      if (label && out.length) out.push('');
+      prevBlock = block;
+      const cells = [...line.children];
+      const words = [];
+      cells.forEach(cell => {
+        const chords = [...cell.querySelectorAll('[data-chord]')].map(c => (c.getAttribute('data-chord') || c.textContent).trim()).filter(Boolean);
+        const wEl = [...cell.querySelectorAll('[class*="Word"]')].filter(e => !/Cell/.test(cls(e))).pop();
+        const w = (wEl ? wEl.textContent : '').trim();
+        if (w) words.push({ w, ch: chords });
+        else if (chords.length) {
+          if (words.length) words[words.length - 1].tail = (words[words.length - 1].tail || []).concat(chords);
+          else words.push({ w: '', ch: chords, bare: true });
+        }
+      });
+      const text = cells.map(c => c.textContent.trim()).join(' ');
+      words.forEach(o => { if (/^[|\s]+$/.test(o.w)) o.w = ''; });
+      if (!words.some(o => o.w) && words.some(o => o.ch.length || (o.tail || []).length)) {
+        const row = words.flatMap(o => o.ch.concat(o.tail || []));
+        out.push((/\|/.test(text) ? '| ' : '') + row.join(' | ') + (/\|/.test(text) ? ' |' : ''));
+        return;
+      }
+      if (!words.length) { if (/\|/.test(text)) return; return; }
+      out.push(...wordsToLines(words.filter(o => o.w || o.ch.length)));
+    });
+    if (!out.some(l => l.trim())) return null;
+    return { text: out.join('\n'), capo, origChords };
   }
 
   function leadSpaces(s) { const m = s.match(/^ */); return m ? m[0].length : 0; }
@@ -138,7 +278,7 @@
     all.forEach(e => { const k = lettersOnly(e.lyric); if (k && !byText.has(k)) byText.set(k, e); });
     // rule 1: identical lyric line elsewhere has chords
     song.blocks.forEach(b => b.forEach(e => {
-      if (e.lyric && !hasChords(e)) {
+      if (e.lyric && !hasChords(e) && e.lyric.trim().split(/\s+/).length >= 3 && lettersOnly(e.lyric).length >= 8) {
         const src = byText.get(lettersOnly(e.lyric));
         if (src) e.chords = src.chords.map(c => ({ c: c.c, col: c.col, f: true }));
       }
@@ -147,7 +287,7 @@
     const full = song.blocks.filter(b => { const l = lyricEntries(b); return l.length && l.every(hasChords) && !l.some(e => e.chords.some(c => c.f)); });
     song.blocks.forEach(b => {
       const ly = lyricEntries(b);
-      if (!ly.length || ly.some(hasChords)) return;
+      if (ly.length < 2 || ly.some(hasChords)) return;
       const src = full.find(s => lyricEntries(s).length === ly.length);
       if (!src) return;
       const sl = lyricEntries(src);
@@ -220,6 +360,6 @@
     return { filled, total };
   }
 
-  const api = { clean, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
+  const api = { clean, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
   if (typeof module !== 'undefined') module.exports = api; else root.CapoEngine = api;
 })(this);
