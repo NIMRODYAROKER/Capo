@@ -22,7 +22,8 @@
     { id: 'Tab4U', name: 'Tab4U', color: '#f4a641', url: q => 'https://www.tab4u.com/resultsSimple?tab=songs&q=' + enc(q) },
     { id: 'נגנו', name: 'נגנו', color: '#7fd6c4', url: q => 'https://www.google.com/search?q=' + enc('site:nagnu.co.il ' + q + ' אקורדים') },
     { id: 'נגינה', name: 'נגינה', color: '#e07a9a', url: q => 'https://www.google.com/search?q=' + enc('site:negina.co.il ' + q) },
-    { id: 'Ultimate Guitar', name: 'Ultimate', color: '#ffd36b', url: q => 'https://www.ultimate-guitar.com/search.php?search_type=title&value=' + enc(q) }
+    { id: 'Ultimate Guitar', name: 'Ultimate', color: '#ffd36b', url: q => 'https://www.ultimate-guitar.com/search.php?search_type=title&value=' + enc(q) },
+    { id: 'GuitarTuna', name: 'GuitarTuna', color: '#7ee08a', url: q => 'https://www.google.com/search?q=' + enc('site:guitartuna.com ' + q + ' chords') }
   ];
   function enc(s) { return encodeURIComponent(s.trim()); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -320,14 +321,12 @@
       const site = SITES.find(s => s.id === cur.site);
       $('#sBody').innerHTML = `<div class="empty">
         <h3>האקורדים עוד לא כאן</h3>
-        <p>פתח את השיר באתר, סמן והעתק את כל השיר, וחזור לכאן להדביק. אני אנקה ואסדר אותו.</p>
+        <p>פתח את השיר באתר, סמן והעתק את כל השיר, וחזור להדביק אותו בתיבה למטה. אני אנקה ואסדר אותו.</p>
         ${cur.url ? `<button class="btn sec2" id="openSrc">${IC.ext} פתח ב${site ? '־' + esc(site.name) : 'אתר'}</button>` : ''}
-        <button class="btn pri" id="pasteHere">${IC.paste} הדבק את השיר</button>
         <div id="manual" style="margin-top:14px;text-align:right"></div>
       </div>`;
       showManual({ songId: cur.id }, true);
       const o = $('#openSrc'); if (o) o.onclick = () => { setPending({ songId: cur.id, query: cur.title }); window.open(cur.url, '_blank', 'noopener'); };
-      $('#pasteHere').onclick = () => { const a = $('#pasteArea'); if (a) { a.scrollIntoView({ behavior: 'smooth', block: 'center' }); a.focus(); } else doPaste({ songId: cur.id }); };
       $('#dock').classList.add('hide');
       return;
     }
@@ -503,34 +502,36 @@
     window.addEventListener('focus', () => setTimeout(fixView, 50));
   })();
 
+  /* one search on every chord site */
+  const DOMAINS = { 'Tab4U': 'tab4u.com', 'נגנו': 'nagnu.co.il', 'נגינה': 'negina.co.il', 'Ultimate Guitar': 'ultimate-guitar.com', 'GuitarTuna': 'guitartuna.com' };
+  function searchAll(q) { return 'https://www.google.com/search?q=' + enc(q + ' אקורדים (' + Object.values(DOMAINS).map(d => 'site:' + d).join(' OR ') + ')'); }
+  function siteSearch(s) { const d = DOMAINS[s.site]; const q = (s.title || '') + ' ' + (s.artist || ''); return d ? 'https://www.google.com/search?q=' + enc('site:' + d + ' ' + q) : searchAll(q.trim()); }
+
   /* add song */
   function openAdd() {
     const p = getPending();
     const q = p && !p.songId ? p.query : '';
     openSheet(`
       <h2>שיר חדש</h2>
-      ${p && !p.songId ? `<div class="pending">${IC.paste}<span>חזרת מהאתר? אם העתקת את השיר, לחץ על "הדבק את השיר".</span></div>` : ''}
+      ${p && !p.songId ? `<div class="pending">${IC.paste}<span>חזרת מהאתר? אם העתקת את השיר, הדבק אותו בתיבה למטה.</span></div>` : ''}
       <label class="field">${IC.search}<input id="q" type="search" enterkeyhint="search" placeholder="איזה שיר? שם השיר או הזמר" value="${esc(q)}" autocomplete="off"></label>
-      <div class="lbl">חפש את האקורדים ב־</div>
-      <div class="sites">${SITES.map(s => `<button class="site" data-s="${esc(s.id)}"><span style="display:flex;align-items:center;gap:9px"><i style="background:${s.color}"></i>${esc(s.name)}</span>${IC.ext}</button>`).join('')}</div>
+      <button class="btn sec2" id="searchAll">${IC.search} חפש אקורדים בכל האתרים</button>
       <div class="or">ואז</div>
-      <button class="btn pri" id="pasteBtn">${IC.paste} הדבק את השיר</button>
-      <button class="btn dash" id="manualBtn">הדבקה ידנית</button>
       <div id="manual"></div>
       <p class="hint">באתר: סמן את כל השיר והעתק. לא משנה אם נכנס גם טקסט מיותר, אני אנקה אותו.</p>
     `, () => {
       const inp = $('#q');
-      const upd = () => document.querySelectorAll('.site').forEach(b => b.disabled = !inp.value.trim());
+      const sb = $('#searchAll');
+      const upd = () => { sb.disabled = !inp.value.trim(); };
       inp.addEventListener('input', upd); upd();
       if (!q) setTimeout(() => inp.focus(), 380);
-      document.querySelectorAll('.site').forEach(b => b.onclick = () => {
-        const s = SITES.find(x => x.id === b.dataset.s); const v = inp.value.trim(); if (!v) return;
-        setPending({ query: v, site: s.id });
-        window.open(s.url(v), '_blank', 'noopener');
-      });
+      sb.onclick = () => {
+        const v = inp.value.trim(); if (!v) return;
+        setPending({ query: v, site: '' });
+        window.open(searchAll(v), '_blank', 'noopener');
+      };
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
-      $('#pasteBtn').onclick = () => doPaste({ query: inp.value.trim() });
-      $('#manualBtn').onclick = () => showManual({ query: inp.value.trim() });
+      showManual({ query: inp.value.trim() }, true); // the paste box is always open
     });
   }
   $('#fab').onclick = openAdd;
@@ -606,7 +607,7 @@
     $('#pasteArea').addEventListener('paste', e => { try { pastedHtml = (e.clipboardData && e.clipboardData.getData('text/html')) || ''; } catch (x) { pastedHtml = ''; } });
     const mb = $('#manualBtn'); if (mb) mb.style.display = 'none';
     if (!inline) setTimeout(() => $('#pasteArea').focus(), 300);
-    $('#doClean').onclick = () => { const q = $('#q'); if (q && q.value.trim() && !ctx.songId && !inline && $('#sheet').classList.contains('on')) ctx.query = q.value.trim(); handleText($('#pasteArea').value, ctx, pastedHtml); };
+    $('#doClean').onclick = () => { const q = $('#q'); if (q && q.value.trim() && !ctx.songId && $('#sheet').classList.contains('on')) ctx.query = q.value.trim(); handleText($('#pasteArea').value, ctx, pastedHtml); };
   }
 
   async function doPaste(ctx) {
@@ -630,7 +631,8 @@
 
   function handleText(text, ctx, html) {
     let song = null;
-    const st0 = html ? E.fromHtml(html) : null;
+    // GuitarTuna and similar sites: chords marked inside the lyric as "(A minor)"
+    const st0 = E.fromMarkers(text) || (html ? E.fromHtml(html) : null);
     if (st0) { song = E.clean(st0.text, { capo: st0.capo, origChords: st0.origChords }); if (!song.blocks.length) song = null; else if (st0.meta) song.meta = st0.meta; }
     if (!song) {
       if (!text || !text.trim()) { toast('אין טקסט להדביק'); return; }
@@ -638,6 +640,8 @@
       if (/\n\S+\n\S+\n\S+\n/.test(text) && !html) setTimeout(() => toast('ההעתקה הגיעה בלי מבנה השורות, אז ניחשתי איפה כל שורה נגמרת', 4200), 3400);
     }
     if (!song.blocks.length) { toast('לא מצאתי אקורדים בטקסט. נסה להעתיק שוב את כל השיר', 3600); return; }
+    const low = (text || '').toLowerCase();
+    const from = (st0 && st0.site) || (/tab4u/.test(low) ? 'Tab4U' : /nagnu|נגנו/.test(low) ? 'נגנו' : /negina/.test(low) ? 'נגינה' : /ultimate.?guitar/.test(low) ? 'Ultimate Guitar' : /guitartuna/.test(low) ? 'GuitarTuna' : '');
     let s = ctx.songId ? db.songs.find(x => x.id === ctx.songId) : null;
     // the real song name: from the copied page, else a known song that matches the search
     let meta = (song.meta && song.meta.title) ? song.meta : (E.detectMeta(text) || {});
@@ -662,6 +666,7 @@
       db.songs.push(s);
     }
     delete song.meta;
+    if (from && !s.url) s.site = from;
     s.song = song; s.t = Date.now(); s.steps = 0; delete s.mode;
     save(); setPending(null); closeSheet();
     const st = E.stats(song);
@@ -678,7 +683,7 @@
       ${cur.song ? `<button class="mi" data-a="copy">${IC.copy} העתק את השיר</button>` : ''}
       ${cur.song ? `<button class="mi" data-a="share">${IC.share} שתף לפתקים</button>` : ''}
       ${cur.song ? `<button class="mi" data-a="repaste">${IC.paste} הדבק גרסה חדשה</button>` : ''}
-      ${cur.url ? `<button class="mi" data-a="open">${IC.ext} פתח ב${site ? '־' + esc(site.name) : 'אתר'}</button>` : ''}
+      <button class="mi" data-a="open">${IC.ext} ${cur.url || site ? 'פתח את השיר ב' + (site ? '־' + esc(site.name) : 'אתר') : 'חפש את השיר באתרי האקורדים'}</button>
       <button class="mi" data-a="edit">${IC.edit} ערוך</button>
       <button class="mi red" data-a="del">${IC.trash} מחק שיר</button>
     </div>`, () => {
@@ -687,7 +692,7 @@
         if (a === 'copy') { closeSheet(); if (await copyText(songText(true))) toast('השיר הועתק'); }
         if (a === 'share') { closeSheet(); $('#shareBtn').click(); }
         if (a === 'repaste') { closeSheet(); setTimeout(() => doPaste({ songId: cur.id }), 250); }
-        if (a === 'open') { closeSheet(); setPending({ songId: cur.id }); window.open(cur.url, '_blank', 'noopener'); }
+        if (a === 'open') { closeSheet(); setPending({ songId: cur.id }); window.open(cur.url || siteSearch(cur), '_blank', 'noopener'); }
         if (a === 'edit') editSong();
         if (a === 'del') confirmDel();
       });

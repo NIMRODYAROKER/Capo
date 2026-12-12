@@ -314,7 +314,7 @@
     if (!out.some(l => l.trim())) return null;
     const allText = doc.body ? doc.body.textContent : '';
     const om = allText.match(/אקורדים בשיר\s*:?\s*([A-G][^\n]*?)(?=\s*(?:הסר|\n|$))/);
-    return { text: out.join('\n'), capo: findCapo(textMeta(doc)), origChords: om ? om[1].split(/[,\s]+/).filter(isChordToken) : null, meta: detectMeta(textMeta(doc)) };
+    return { text: out.join('\n'), capo: findCapo(textMeta(doc)), origChords: om ? om[1].split(/[,\s]+/).filter(isChordToken) : null, meta: detectMeta(textMeta(doc)), site: 'נגנו' };
   }
   /* נגינה: a line is a row of "phrase" boxes (chord + piece of text); spaces inside the text mark where words end */
   function fromNeginaClasses(doc) {
@@ -355,7 +355,7 @@
     while (out.length && out[0] === '') out.shift();
     if (!out.some(l => l.trim())) return null;
     const tl = textMeta(doc);
-    return { text: out.join('\n'), capo: findCapo(tl), origChords: null, meta: detectMeta(tl) };
+    return { text: out.join('\n'), capo: findCapo(tl), origChords: null, meta: detectMeta(tl), site: 'נגינה' };
   }
   /* Tab4U: rows of <td class="chords"> and <td class="song">, read in order (a one-word lyric line fooled the generic reader) */
   function fromTab4uRows(doc) {
@@ -375,7 +375,7 @@
     });
     if (!out.some(l => l.trim())) return null;
     const tl = textMeta(doc);
-    return { text: out.join('\n'), capo: findCapo(tl), origChords: null, meta: detectMeta(tl) };
+    return { text: out.join('\n'), capo: findCapo(tl), origChords: null, meta: detectMeta(tl), site: 'Tab4U' };
   }
   function fromHtml(html) {
     if (!html || typeof DOMParser === 'undefined') return null;
@@ -445,6 +445,70 @@
     const tl = []; if (doc.body) { const tw = doc.createTreeWalker(doc.body, 4); let n; while ((n = tw.nextNode())) { const t = n.textContent.trim(); if (t) tl.push(t); } }
     const meta = detectMeta(tl);
     return { text: out.join('\n'), capo, origChords, meta };
+  }
+
+  /* GuitarTuna and similar: each line is its chords one per line, then the lyric with "(A minor)" / "(E7)" marks where each chord falls */
+  const MARK = /\(\s*([A-G](?:#|b|♯|♭)?\s+(?:major|minor)|[A-G][^\s()]{0,9})\s*\)/g;
+  function isMark(inner) { inner = inner.trim(); return /^[A-G](?:#|b|♯|♭)?\s+(?:major|minor)$/.test(inner) || isChordToken(inner); }
+  function fromMarkers(raw) {
+    // keep spaces at the end of a row: they tell where a word ends
+    const lines = String(raw || '').replace(/\u00a0/g, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\t/g, '    ').split(/\r?\n/);
+    let marks = 0; lines.forEach(l => { let m; MARK.lastIndex = 0; while ((m = MARK.exec(l))) if (isMark(m[1])) marks++; });
+    const named = (String(raw).match(/\([A-G](?:#|b)? (?:major|minor)\)/g) || []).length;
+    if (marks < 6 || named < 2) return null;
+    const firstSec = lines.findIndex(l => SECTION.test(l.trim()));
+    // the lyric of a line comes on one row with its marks (a copy from the computer), or a row per piece (some phones)
+    const inline = lines.filter(l => { MARK.lastIndex = 0; return MARK.test(l) && /\p{L}{2,}/u.test(l.replace(MARK, '')); }).length >= 3;
+    const ends = inline || lines.some(l => / $/.test(l) && /\p{L}/u.test(l));
+    const out = []; let Q = [], lyric = '', chords = [], used = false, afterMark = false;
+    const flush = () => {
+      Q.forEach(c => chords.push({ c, at: lyric.length })); Q = [];
+      const ly = lyric.replace(/\s+/g, ' ').trim();
+      if (chords.length && !ly) out.push('| ' + chords.map(c => c.c).join(' | ') + ' |');
+      else if (chords.length) {
+        // positions measured on the raw text: map them onto the tidied text
+        const lead = lyric.length - lyric.replace(/^\s+/, '').length;
+        let cl = '';
+        chords.forEach(c => {
+          const before = lyric.slice(0, c.at).replace(/\s+/g, ' ').replace(/^\s+/, '');
+          let col = Math.min(before.length, ly.length);
+          if (lead && c.at <= lead) col = 0;
+          col = Math.max(col, cl.length ? cl.length + 1 : 0);
+          cl = cl.padEnd(col, ' ') + c.c;
+        });
+        out.push(cl, ly);
+      }
+      lyric = ''; chords = []; used = false; afterMark = false;
+    };
+    for (let i = firstSec >= 0 ? firstSec : 0; i < lines.length; i++) {
+      const l = lines[i], t = l.trim();
+      if (!t) continue;
+      if (SECTION.test(t)) { flush(); Q = []; if (out.length && out[out.length - 1] !== '') out.push(''); continue; }
+      if (!/[()]/.test(t) && isChordLine(t)) { if (used || lyric.trim()) flush(); chordTokens(t).forEach(k => { if (!SEP.test(k.text)) Q.push(k.text); }); continue; }
+      // lyric piece(s) with marks
+      let pos = 0, m, anyMark = false; MARK.lastIndex = 0;
+      const piece = s => { if (!s) return; if (!ends && lyric && !/\s$/.test(lyric)) lyric += ' '; lyric += s; };
+      while ((m = MARK.exec(l))) {
+        if (!isMark(m[1])) continue;
+        piece(l.slice(pos, m.index)); pos = m.index + m[0].length; anyMark = true;
+        const c = Q.shift(); if (c) chords.push({ c, at: lyric.length });
+        used = true; afterMark = true;
+      }
+      const rest = l.slice(pos);
+      // text with no chords around it (ads, buttons): not right after a mark, and no chord waiting for it
+      if (!anyMark && !afterMark && !(Q.length && !used)) continue;
+      piece(rest); afterMark = anyMark && !rest.trim();
+      if (inline && anyMark) flush();
+    }
+    flush();
+    while (out.length && out[out.length - 1] === '') out.pop();
+    if (out.filter(x => x && !/^\|/.test(x)).length < 4) return null;
+    const meta = detectMeta(lines);
+    if (meta) {
+      meta.artist = (meta.artist || '').replace(/\s*\((?:official|simplified|easy)[^)]*\)\s*$/i, '').trim();
+      if (meta.title === meta.title.toUpperCase() && /[A-Z]{2}/.test(meta.title)) meta.title = meta.title.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
+    }
+    return { text: out.join('\n'), capo: findCapo(lines), origChords: null, meta, site: /guitartuna/i.test(raw) || named ? 'GuitarTuna' : '' };
   }
 
   function leadSpaces(s) { const m = s.match(/^ */); return m ? m[0].length : 0; }
@@ -836,6 +900,6 @@
     return s2.blocks.length ? s2 : null;
   }
 
-  const api = { tidy, polish, fill, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
+  const api = { fromMarkers, tidy, polish, fill, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
   if (typeof module !== 'undefined') module.exports = api; else root.CapoEngine = api;
 })(this);
