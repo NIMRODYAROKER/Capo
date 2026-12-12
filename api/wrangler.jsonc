@@ -1,0 +1,11 @@
+{
+  "name": "capo",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "capo", "database_id": "15589bce-5130-43b7-bd37-b370a75a8d4d" }
+  ]
+}
