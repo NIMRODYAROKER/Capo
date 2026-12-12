@@ -39,6 +39,14 @@
       });
       db.seeded = true; save();
     }
+    // songs that got another song's name by mistake (paste bug): bring back the real name from the list
+    const SEED = window.CAPO_SEED || []; let renamed = false;
+    db.songs.forEach(x => {
+      const own = x.url && SEED.find(z => z.url === x.url);
+      if (!own || x.title === own.title) return;
+      if (SEED.some(z => z.url !== x.url && z.title === x.title)) { x.title = own.title; x.artist = own.artist; renamed = true; }
+    });
+    if (renamed) save();
     // known line layouts for songs already saved on the phone (words per line only, no lyrics stored here)
     const LAYOUTS = [{ id: 'agrof-2', title: 'אגרוף', start: ['אז', 'הנה'], capo: 1,
       map: '2 Em;1 Bm 2 C;D 4 Em;Bm 3 C D>;2 Em Bm 4 C;2 D 4 Em;1 Bm 2 C D>;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm7;2 Em 2 D;2 Am 3 Bm;2 Cmaj7 2 D D>;;1 Em;2 Bm 3 C;4 Am 1 Em;2 Bm 3 Cmaj7;2 D 1;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm;2 Em 2 D;3 Am 2 Bm7;2 Cmaj7 2 D;;|Em Em;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm;2 Em 2 D;1 Am 4 Bm;2 Cmaj7 2 D;;|C D Em Bm Cmaj7 D Em Bm;;2 Em;1 Bm 2 C+C' }];
