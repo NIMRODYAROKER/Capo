@@ -416,6 +416,8 @@
       let data; try { data = JSON.parse(r.result); } catch (x) { data = null; }
       const list = data && (Array.isArray(data) ? data : data.songs);
       if (!Array.isArray(list)) { toast('זה לא קובץ גיבוי של Capo'); return; }
+      // a fixed file from Claude: replaces the song list on this phone (removed songs stay removed)
+      if (data && data.replace === true) { db.songs = list.map(x => Object.assign({}, x, { id: x.id || uid() })); save(); renderHome(); closeSheet(); toast('השירים עודכנו מהקובץ המתוקן', 3200); return; }
       const res = importSongs(list);
       closeSheet();
       toast(res.added || res.updated ? 'נטענו ' + (res.added + res.updated) + ' שירים' : 'כל השירים כבר היו כאן', 3200);
