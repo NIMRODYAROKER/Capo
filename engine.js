@@ -254,7 +254,13 @@
     for (let i = 0; i < k.length - 1; i++) { const t = k[i].textContent.trim(); if (t && !t.split(/\s+/).every(isChordToken)) return false; }
     return true;
   }
-  function isGroup(el) { const k = [...el.children]; return k.length >= 1 && k.every(isCell); }
+  function isGroup(el) {
+    const k = [...el.children]; if (!k.length || !k.every(isCell)) return false;
+    const c = (el.getAttribute && el.getAttribute('class')) || '';
+    if (/split|piece/i.test(c)) return true;
+    if (/line/i.test(c)) return false; // a whole lyric line is not one word
+    return !!el.parentElement && el.parentElement.children.length >= 2;
+  }
   function findLines(doc) {
     let lines = [];
     doc.querySelectorAll('body *').forEach(el => {
