@@ -1,9 +1,10 @@
 /* Capo engine: cleans pasted chord sheets, fills missing chords, transposes, exports */
 (function (root) {
-  const CHORD = /^\(?[A-G](?:#|b|♯|♭)?(?:maj|min|dim|aug|sus|add|m|M|°|ø|\+)?(?:\d{1,2})?(?:(?:sus|add|maj|b|#|\+|-)\d{1,2})*(?:\/[A-G](?:#|b|♯|♭)?)?\*?\)?$/;
-  const SEP = /^(\||\|\||-+|–|—|\/|\.+|:|x\d|X\d|\(x\d\)|\(X\d\)|×\d|\d+x|%|,|\(|\))$/;
+  const CHORD = /^\(?[A-G](?:#|b|♯|♭)?(?:maj|min|dim|aug|sus|add|m|M|°|ø|\+)?(?:\d{1,2})?(?:(?:sus|add|maj|b|#|\+|-)\d{1,2})*\+?(?:\/[A-G](?:#|b|♯|♭)?)?\*?\)?$|^N\.?C\.?$/;
+  const SEP = /^(•|·|\||\|\||-+|–|—|\/|\.+|:|x\d|X\d|\(x\d\)|\(X\d\)|×\d|\d+x|%|,|\(|\))$/;
   const LABEL = /^(\[?[^\s\]]{0,14}[:\]]|intro:?|outro:?|פתיחה:?|סיום:?|מעבר:?|פזמון:?|בית:?|ברידג'?:?|אינטרו:?|chorus:?|verse:?|bridge:?)$/i;
   const SECTION = /^\s*[\[(]?\s*(intro|verse|chorus|pre-?chorus|bridge|outro|interlude|solo|instrumental|hook|refrain|coda|ending|פתיחה|בית|פזמון|מעבר|גשר|סיום|סולו|אינטרו|ברידג'|קודה|פרי ?פזמון)\s*\d*\s*[\])]?\s*:?\s*(x\s?\d)?\s*$/i;
+  const BRACKET = /^\s*\[[^\]]{1,30}\]\s*:?\s*$/;
   const JUNK_STRONG = ['גלילה אוטומטית', 'שנה טון', 'החלף טון', 'טון:', 'מועדפים', 'הוסף ל', 'צפיות', 'דירוג', 'נכתב ע', 'עודכן', 'תגובות', 'נוסף ע', 'מילים:', 'מילים ולחן', 'לחן:', 'ביצוע:', 'אלבום:', 'עיבוד:', 'קאפו', 'גרסה קלה', 'גרסה מקורית', 'גרסאות', 'וידאו', 'ווידאו', 'שירים נוספים', 'איך השיר', 'דיווח על טעות', 'אולי תאהבו', 'נגן האקורדים', 'טון נוח', 'למקור', 'הסר פרסומות', 'כל השירים', 'עוד שירים', 'הרשמה', 'פרסומת', 'כל הזכויות', 'זכויות יוצרים', 'טאב4יו', 'נגנו', 'אקורדים', 'טאבים', 'לימוד נגינה', 'מצב לילה', 'גודל גופן', 'אפליקציה',
     'tab4u', 'nagnu', 'negina', 'ultimate guitar', 'ultimate-guitar', 'capo', 'tuning', 'difficulty', 'key:', 'author', 'chords by', 'tab by', 'transpose', 'autoscroll', 'auto scroll', 'font size', 'rating', 'views', 'favorites', 'strumming', 'chords:', 'chord diagrams', 'copyright', 'all rights', 'last update', 'simplify', 'spotify', 'youtube', 'play along', 'advertisement', 'more versions', 'e a d g b e', 'bpm', 'official'];
   const JUNK_WEAK = ['גלילה', 'הגדל', 'הקטן', 'הדפס', 'הדפסה', 'שתף', 'שיתוף', 'תגובה', 'סולם', 'קליפ', 'אמנים', 'אומנים', 'כניסה', 'התחבר', 'התחברות', 'חיפוש', 'דווח', 'דיווח', 'נגינה', 'הצג', 'הסתר', 'אצבעות', 'מקצב', 'פריטה', 'הורד', 'עבור ל', 'שירים של',
@@ -39,6 +40,9 @@
     if (/https?:|www\.|\.com\b|\.co\.il\b|@/.test(low)) return true;
     if (/^[\d\s.,:/|\-+()%×x]+$/i.test(t)) return true; // numbers only
     if (/^[^\p{L}]*$/u.test(t)) return !/[|]/.test(t);
+    if (/^[eBGDAEbgda]\s*\|[-\d|hpbrsx\/\\~().*\s]*\|?\s*(x\d)?$/.test(t)) return true; // guitar tab line
+    if (BRACKET.test(t)) return true;
+    if (/נגן טאב|^(סולו|מעבר|בסיום|סיום|פתיחה)[^:]{0,20}:\s*$|^מעבר\s*\d\s*x$/i.test(t)) return true;
     if (/©/.test(t)) return true;
     if (t.length <= 45) {
       for (const w of JUNK_STRONG) { if (low.includes(w)) return true; }
