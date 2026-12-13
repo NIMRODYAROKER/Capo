@@ -149,14 +149,16 @@ export default {
         // קודם שירים שבאמת מתאימים למה שהוקלד, ואז השאר; משלבים בין האתרים ומורידים כפילויות
         const norm = t => String(t).replace(/["'׳״`\-–,.()]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
         const words = norm(q).split(' ').filter(Boolean);
-        const fits = x => { const t = norm(x.title + ' ' + x.artist); return words.every(w => t.includes(w)); };
-        const seen = new Set(), good = [], rest = [];
+        // ניקוד: כמה מהמילים שהוקלדו מופיעות, ובונוס לשם שיר שמתחיל כמו מה שהוקלד
+        const score = x => { const t = norm(x.title + ' ' + x.artist); let s = words.filter(w => t.includes(w)).length * 10; if (norm(x.title).startsWith(words[0] || '')) s += 5; if (t.includes(norm(q))) s += 20; return s; };
+        const seen = new Set(), all = [];
         for (let i = 0; i < 12; i++) lists.forEach(l => {
           const x = l[i]; if (!x || !x.title) return;
           const k = norm(x.title) + '|' + norm(x.artist); if (seen.has(k)) return; seen.add(k);
-          (fits(x) ? good : rest).push({ title: x.title, artist: x.artist });
+          all.push({ title: x.title, artist: x.artist, s: score(x), o: all.length });
         });
-        return json(req, { v: 3, results: good.concat(rest).slice(0, 8) });
+        all.sort((a, b) => b.s - a.s || a.o - b.o);
+        return json(req, { results: all.slice(0, 8).map(x => ({ title: x.title, artist: x.artist })) });
       }
 
       if (p === '/status' && req.method === 'GET') {
