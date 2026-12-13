@@ -813,11 +813,31 @@
     openSheet(`<div class="sh-t" style="font-size:22px;font-weight:800;margin:4px 6px 6px">גיבוי שירים</div>
       <p style="color:var(--muted);margin:0 6px 18px;line-height:1.5">שומרים את השירים לקובץ, ופותחים את הקובץ במכשיר השני. שירים שכבר יש בו לא נמחקים.</p>
       <button class="btn pri" id="bkSave">שמור ${n} שירים לקובץ</button>
-      <button class="btn sec2" id="bkLoad">טען שירים מקובץ</button>`, () => {
+      <button class="btn sec2" id="bkLoad">טען שירים מקובץ</button>
+      ${getAuth() ? `<button class="btn sec2" id="bkPw">שנה סיסמה (משתמש: ${esc(getAuth().name || '')})</button>` : ''}`, () => {
       $('#bkSave').onclick = () => { exportFile(); };
+      if ($('#bkPw')) $('#bkPw').onclick = changePassword;
       $('#bkLoad').onclick = () => $('#backupFile').click();
     });
   };
+
+  function changePassword() {
+    openSheet(`<h2>סיסמה חדשה</h2>
+      <p style="color:var(--muted);margin:-6px 6px 16px;line-height:1.5">לפחות 8 תווים. אחרי השינוי תיכנס עם הסיסמה החדשה בכל מכשיר אחר.</p>
+      <label class="field"><input id="pw1" type="password" autocomplete="new-password" placeholder="סיסמה חדשה"></label>
+      <label class="field" style="margin-top:10px"><input id="pw2" type="password" autocomplete="new-password" placeholder="שוב את הסיסמה החדשה"></label>
+      <div id="pwE" style="color:#ff8a7a;margin:10px 6px 0;min-height:20px"></div>
+      <button class="btn pri" id="pwS" style="margin-top:8px">שמור סיסמה</button>`, () => {
+      $('#pwS').onclick = async () => {
+        const a = $('#pw1').value, b = $('#pw2').value, E1 = $('#pwE');
+        if (a.length < 8) { E1.textContent = 'הסיסמה קצרה מדי, צריך לפחות 8 תווים'; return; }
+        if (a !== b) { E1.textContent = 'שתי הסיסמאות לא זהות'; return; }
+        $('#pwS').disabled = true;
+        try { await api('POST', '/password', { password: a }); closeSheet(); toast('הסיסמה שונתה', 3000); }
+        catch (e) { E1.textContent = e.status === 429 ? 'יותר מדי ניסיונות, נסה שוב בעוד שעה' : 'לא הצלחתי לשנות. בדוק אינטרנט ונסה שוב'; $('#pwS').disabled = false; }
+      };
+    });
+  }
 
   function showManual(ctx, inline) {
     const m = $('#manual');

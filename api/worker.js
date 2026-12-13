@@ -236,6 +236,20 @@ export default {
         return json(req, { ok: true });
       }
 
+      // שינוי סיסמה – רק מתוך מכשיר שכבר מחובר; שאר המכשירים מתנתקים
+      if (p === '/password' && req.method === 'POST') {
+        if (await limited(env, 'pw:' + me.id, 5, 60)) return err(req, 'too_many', 429);
+        await note(env, 'pw:' + me.id);
+        const b = await readBody(req, 2000); if (!b) return err(req, 'bad');
+        if (!validPass(b.password)) return err(req, 'bad_password');
+        const salt = randB64(16);
+        const hash = await pbkdf2(b.password, salt);
+        await env.DB.prepare('UPDATE users SET salt = ?, hash = ? WHERE id = ?').bind(salt, hash, me.id).run();
+        await env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').bind(me.id, me.th).run();
+        await log(env, 'password_changed', me.name + ' ' + ip);
+        return json(req, { ok: true });
+      }
+
       if (p === '/songs' && req.method === 'GET') {
         const r = await env.DB.prepare('SELECT id, data, u, del FROM songs WHERE user_id = ?').bind(me.id).all();
         return json(req, { songs: r.results.map(x => ({ id: x.id, u: x.u, del: !!x.del, data: x.del ? null : JSON.parse(x.data) })) });
