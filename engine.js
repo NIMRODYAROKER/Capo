@@ -697,7 +697,7 @@
 
   /* ---------- transpose ---------- */
   const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-  const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
   function noteIdx(n) { n = n.replace('♯', '#').replace('♭', 'b'); let i = SHARP.indexOf(n); if (i < 0) i = FLAT.indexOf(n); return i; }
   function transposeChord(ch, steps, preferFlat) {
     if (!steps) return ch;
