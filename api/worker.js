@@ -156,7 +156,7 @@ export default {
           const k = norm(x.title) + '|' + norm(x.artist); if (seen.has(k)) return; seen.add(k);
           (fits(x) ? good : rest).push({ title: x.title, artist: x.artist });
         });
-        return json(req, { results: good.concat(rest).slice(0, 8) });
+        return json(req, { v: 3, results: good.concat(rest).slice(0, 8) });
       }
 
       if (p === '/status' && req.method === 'GET') {
