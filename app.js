@@ -507,11 +507,35 @@
   function searchAll(q) { return 'https://www.google.com/search?q=' + enc(q + ' אקורדים (' + Object.values(DOMAINS).map(d => 'site:' + d).join(' OR ') + ')'); }
   function siteSearch(s) { const d = DOMAINS[s.site]; const q = (s.title || '') + ' ' + (s.artist || ''); return d ? 'https://www.google.com/search?q=' + enc('site:' + d + ' ' + q) : searchAll(q.trim()); }
 
+  /* a song that's already saved with chords: same name, and the same singer if both are known */
+  function findDup(title, artist) {
+    const t = E.lettersOnly(title), a = E.lettersOnly(artist);
+    if (!t || title === 'שיר חדש') return null;
+    return db.songs.find(x => x.song && E.lettersOnly(x.title) === t && (!a || !x.artist || E.lettersOnly(x.artist) === a)) || null;
+  }
+  /* look up the singer of a song by its name */
+  function fillArtist(s) {
+    if (!s || s.artist || !s.title || s.title === 'שיר חדש') return;
+    const k = E.lettersOnly(s.title);
+    const local = (window.CAPO_SEED || []).concat(db.songs).find(x => x !== s && x.artist && E.lettersOnly(x.title) === k);
+    const set = name => {
+      s.artist = String(name).trim(); save();
+      if (cur && cur.id === s.id) { $('#sArtist').textContent = cur.artist; $('#mini span').textContent = cur.artist; }
+      renderHome();
+    };
+    if (local) { set(local.artist); return; }
+    fetch(API + '/suggest?q=' + encodeURIComponent(s.title), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+      if (!d || s.artist) return;
+      const hit = (d.results || []).find(r => r.artist && E.lettersOnly(r.title) === k);
+      if (hit) set(hit.artist);
+    }).catch(() => { });
+  }
+
   /* add song */
   function openAdd() {
     const p = getPending();
-    let draft = ''; try { draft = localStorage.getItem('capo_addq') || ''; } catch (e) { }
-    const q = (p && !p.songId ? p.query : '') || draft;
+    let draft = null; try { draft = localStorage.getItem('capo_addq'); } catch (e) { }
+    const q = draft !== null ? draft : (p && !p.songId ? p.query : '') || '';
     openSheet(`
       <h2>שיר חדש</h2>
       ${p && !p.songId ? `<div class="pending">${IC.paste}<span>חזרת מהאתר? אם העתקת את השיר, הדבק אותו בתיבה למטה.</span></div>` : ''}
@@ -525,7 +549,7 @@
     `, () => {
       const inp = $('#q');
       // remember what was typed, so leaving the sheet doesn't clear it
-      const keepQ = () => { try { localStorage.setItem('capo_addq', inp.value); } catch (e) { } };
+      const keepQ = () => { try { localStorage.setItem('capo_addq', inp.value); } catch (e) { } const pp = getPending(); if (pp && !pp.songId && inp.value.trim()) setPending(Object.assign({}, pp, { query: inp.value.trim() })); };
       inp.addEventListener('input', keepQ);
       const sb = $('#searchAll');
       const box = $('#sugg');
@@ -541,6 +565,8 @@
       };
       const closeSugg = () => { box.innerHTML = ''; box.classList.remove('on'); };
       const pick = it => {
+        const dup = findDup(it.title, it.artist);
+        if (dup) { closeSugg(); inp.value = ''; keepQ(); closeSheet(); openSong(dup.id); toast('השיר הזה כבר נמצא אצלך', 3000); return; }
         inp.value = it.artist ? it.title + ' - ' + it.artist : it.title;
         keepQ(); closeSugg(); inp.blur(); showGo(true);
       };
@@ -699,6 +725,7 @@
       const known = q.length >= 3 && (window.CAPO_SEED || []).concat(db.songs).find(x => x.title && E.lettersOnly(x.title).startsWith(q) && x.title !== 'שיר חדש');
       if (known) meta = { title: known.title, artist: known.artist || '' };
     }
+    if (meta.title && !meta.artist && ctx.query) { const qp = ctx.query.split(/\s+[-–]\s+/); if (qp[1] && E.lettersOnly(qp[0]) === E.lettersOnly(meta.title)) meta = { title: meta.title, artist: qp[1].trim() }; }
     if (meta.title && !meta.artist) { const k = E.lettersOnly(meta.title); const kn = (window.CAPO_SEED || []).find(x => E.lettersOnly(x.title) === k); if (kn) meta = { title: meta.title, artist: kn.artist }; }
     // an existing song keeps its name: only a song without a real name gets one, and only from the copied page itself
     const pageMeta = (song.meta && song.meta.title) || E.detectMeta(text);
@@ -706,6 +733,9 @@
     // a new song that's already on the list without chords: fill that one instead of making a second copy
     if (!s && meta.title) s = db.songs.find(x => !x.song && x.title === meta.title) || null;
     if (!s) {
+      const q0 = ctx.query ? ctx.query.split(/\s+[-–]\s+/) : [];
+      const dup = findDup(meta.title || q0[0] || '', meta.artist || q0[1] || '');
+      if (dup) { setPending(null); try { localStorage.removeItem('capo_addq'); } catch (e) { } closeSheet(); openSong(dup.id); toast('השיר הזה כבר נמצא אצלך, לא הוספתי עוד עותק', 3400); return; }
       let title = meta.title || '', artist = meta.artist || '';
       if (!title && ctx.query) {
         const parts = ctx.query.split(/\s+[-–]\s+/);
@@ -722,6 +752,7 @@
     if (cur && cur.id === s.id) { steps = startSteps(s); renderSong(); wake(true); } else { renderHome(); openSong(s.id); }
     toast(st.filled ? `השיר מסודר. השלמתי אקורדים ב־${st.filled} שורות` : 'השיר מסודר ושמור', 3200);
     if (s.title === 'שיר חדש') setTimeout(() => editSong(true), 900);
+    else fillArtist(s);
   }
 
   /* menu */
