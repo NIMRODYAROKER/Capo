@@ -139,7 +139,7 @@ export default {
           const k = title + '|' + artist; if (!title || seen.has(k)) continue; seen.add(k);
           results.push({ title, artist, link: 'https://www.tab4u.com/' + m[1] });
         }
-        return json(req, { results, n: html.length, st: r.status, i: html.indexOf('sNameI19'), sample: results.length ? '' : html.slice(html.indexOf('tabs/songs/') - 200, html.indexOf('tabs/songs/') + 700) });
+        return json(req, { results });
       }
 
       if (p === '/status' && req.method === 'GET') {
