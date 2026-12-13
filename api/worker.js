@@ -120,15 +120,26 @@ export default {
     try {
       if (p === '/' && req.method === 'GET') return json(req, { app: 'capo', ok: true });
 
-      // הצעות לשמות שירים מהאינטרנט (iTunes) עבור שורת החיפוש
+      // הצעות לשמות שירים מתוך החיפוש של אתר האקורדים Tab4U
       if (p === '/suggest' && req.method === 'GET') {
         if (!origin || !ORIGINS.includes(origin)) return err(req, 'forbidden', 403);
         const q = String(url.searchParams.get('q') || '').trim().slice(0, 80);
         if (q.length < 2) return json(req, { results: [] });
-        const r = await fetch('https://itunes.apple.com/search?media=music&entity=song&limit=12&country=IL&term=' + encodeURIComponent(q), { cf: { cacheTtl: 3600 } });
-        const d = r.ok ? await r.json() : { results: [] };
-        const results = (d.results || []).map(x => ({ title: String(x.trackName || ''), artist: String(x.artistName || '') })).filter(x => x.title);
-        return json(req, { results });
+        const r = await fetch('https://www.tab4u.com/resultsSimple?tab=songs&q=' + encodeURIComponent(q), {
+          headers: { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1', 'accept-language': 'he-IL,he;q=0.9' },
+          cf: { cacheTtl: 3600 }
+        });
+        const html = r.ok ? await r.text() : '';
+        const strip = t => t.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+        const results = []; const seen = new Set();
+        const re = /href="(tabs\/songs\/[^"]+)"[\s\S]*?class="sNameI19">([\s\S]*?)<\/div>\s*<div class="aNameI19">([\s\S]*?)<\/div>/g;
+        let m;
+        while ((m = re.exec(html)) && results.length < 8) {
+          const title = strip(m[2]).replace(/\s*\/\s*$/, ''), artist = strip(m[3]);
+          const k = title + '|' + artist; if (!title || seen.has(k)) continue; seen.add(k);
+          results.push({ title, artist, link: 'https://www.tab4u.com/' + m[1] });
+        }
+        return json(req, { results, n: html.length, st: r.status });
       }
 
       if (p === '/status' && req.method === 'GET') {

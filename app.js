@@ -507,20 +507,6 @@
   function searchAll(q) { return 'https://www.google.com/search?q=' + enc(q + ' אקורדים (' + Object.values(DOMAINS).map(d => 'site:' + d).join(' OR ') + ')'); }
   function siteSearch(s) { const d = DOMAINS[s.site]; const q = (s.title || '') + ' ' + (s.artist || ''); return d ? 'https://www.google.com/search?q=' + enc('site:' + d + ' ' + q) : searchAll(q.trim()); }
 
-  /* song names from the internet (iTunes), JSONP so it works in every browser */
-  function webSongs(term) {
-    return new Promise((res, rej) => {
-      const cb = '__capoS' + Date.now() + Math.floor(Math.random() * 1e4);
-      const sc = document.createElement('script');
-      const done = () => { delete window[cb]; sc.remove(); };
-      const t = setTimeout(() => { done(); rej(); }, 6000);
-      window[cb] = d => { clearTimeout(t); done(); res(d); };
-      sc.onerror = () => { clearTimeout(t); done(); rej(); };
-      sc.src = 'https://itunes.apple.com/search?media=music&entity=song&limit=10&country=IL&term=' + encodeURIComponent(term) + '&callback=' + cb;
-      document.head.appendChild(sc);
-    });
-  }
-
   /* add song */
   function openAdd() {
     const p = getPending();
@@ -569,17 +555,13 @@
         const n = ++reqN;
         timer = setTimeout(() => {
           fetch(API + '/suggest?q=' + encodeURIComponent(v), { cache: 'no-store' })
-            .then(r => { if (!r.ok) throw 0; return r.json(); })
-            .then(d => d.results.map(x => ({ trackName: x.title, artistName: x.artist })))
-            .then(results => ({ results }))
-            .catch(() => fetch('https://itunes.apple.com/search?media=music&entity=song&limit=10&country=IL&term=' + encodeURIComponent(v)).then(r => r.json()))
-            .catch(() => webSongs(v)).then(d => {
+            .then(r => { if (!r.ok) throw 0; return r.json(); }).then(d => {
               if (n !== reqN) return;
               const seen = new Set();
               const web = [];
               (d.results || []).forEach(r => {
-                const title = String(r.trackName || '').replace(/\s*[\(\[](feat|ft|with|מתוך|live|remaster)[^\)\]]*[\)\]]/ig, '').trim();
-                const artist = String(r.artistName || '').trim();
+                const title = String(r.title || '').trim();
+                const artist = String(r.artist || '').trim();
                 const id = norm(title) + '|' + norm(artist);
                 if (!title || seen.has(id)) return; seen.add(id); web.push({ title, artist });
               });
