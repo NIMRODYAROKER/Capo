@@ -548,7 +548,7 @@
       };
       let timer = 0, reqN = 0;
       inp.addEventListener('input', () => {
-        showGo(false);
+        showGo(!!inp.value.trim());
         const v = inp.value.trim();
         clearTimeout(timer);
         if (v.length < 2) { closeSugg(); return; }
