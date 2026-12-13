@@ -170,6 +170,20 @@ export default {
         return json(req, { results: (good.length ? good : all).slice(0, 15).map(x => ({ title: x.title, artist: x.artist })) });
       }
 
+      // דף השיר מאתר האקורדים, כדי שהאפליקציה תסדר את השיר בעצמה (רק Tab4U, נגנו ונגינה)
+      if (p === '/page' && req.method === 'GET') {
+        if (!origin || !ORIGINS.includes(origin)) return err(req, 'forbidden', 403);
+        let u; try { u = new URL(String(url.searchParams.get('url') || '')); } catch (e) { return err(req, 'bad'); }
+        const HOSTS = ['www.tab4u.com', 'tab4u.com', 'en.tab4u.com', 'www.nagnu.co.il', 'nagnu.co.il', 'negina.co.il', 'www.negina.co.il'];
+        if (u.protocol !== 'https:' || !HOSTS.includes(u.hostname)) return err(req, 'bad_site');
+        if (await limited(env, 'page:' + ip, 200, 60)) return err(req, 'too_many', 429);
+        await note(env, 'page:' + ip);
+        const r = await fetch(u.toString(), { headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'accept-language': 'he-IL,he;q=0.9' }, redirect: 'follow', cf: { cacheTtl: 3600 } }).catch(() => null);
+        if (!r || !r.ok) return err(req, 'fetch_failed', 502);
+        const html = (await r.text()).slice(0, 3 * 1024 * 1024);
+        return json(req, { html });
+      }
+
       if (p === '/status' && req.method === 'GET') {
         const r = await env.DB.prepare('SELECT COUNT(*) n FROM users').first();
         return json(req, { canRegister: r.n === 0 });

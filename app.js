@@ -14,6 +14,7 @@
     copy: '<svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>',
     edit: '<svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>',
     trash: '<svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+    reload: '<svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
     share: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 002 2h10a2 2 0 002-2v-6"/></svg>',
     play: '<path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none"/>',
     pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>'
@@ -182,11 +183,67 @@
     if (!getAuth()) return;
     if (syncing) { again = true; return; }
     syncing = true;
-    try { if (doPull) await pull(); await push(); }
+    try { if (doPull) { await pull(); setTimeout(siteFixes, 800); } await push(); }
     catch (e) { if (e.status === 401) return; }
     finally { syncing = false; if (again) { again = false; setTimeout(() => sync(false), 500); } }
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(true); });
+
+  /* songs on Tab4U / נגנו / נגינה: read the song page straight from the site, so nothing gets mixed up on the way */
+  const PAGE_HOSTS = /^https:\/\/(www\.|en\.)?(tab4u\.com|nagnu\.co\.il|negina\.co\.il)\//;
+  function canReload(x) { return !!(x && x.url && PAGE_HOSTS.test(x.url)); }
+  async function songFromSite(x) {
+    const r = await fetch(API + '/page?url=' + encodeURIComponent(x.url), { cache: 'no-store' });
+    if (!r.ok) return null;
+    const d = await r.json(); if (!d || !d.html) return null;
+    const st = E.fromHtml(d.html); if (!st) return null;
+    const song = E.clean(st.text, { capo: st.capo, origChords: st.origChords });
+    delete song.meta;
+    return song.blocks.length ? song : null;
+  }
+  function lyricCount(sg) { return sg ? sg.blocks.reduce((n, b) => n + b.filter(e => e.lyric).length, 0) : 0; }
+  function putSong(x, song) {
+    if (x.song) x.prev = x.song; // the old version stays, just in case
+    x.song = song; x.t = Date.now(); x.steps = 0; delete x.mode;
+  }
+  async function reloadFromSite(x) {
+    toast('טוען את השיר מהאתר…', 2500);
+    let song = null; try { song = await songFromSite(x); } catch (e) { song = null; }
+    if (!song) { toast('לא הצלחתי לטעון מהאתר. אפשר להדביק את השיר ידנית', 3600); return; }
+    putSong(x, song); save();
+    if (cur && cur.id === x.id) { steps = startSteps(x); renderSong(); }
+    toast('השיר נטען מחדש מהאתר', 2600);
+  }
+  // once: fix the songs that were saved before (reversed chords in Hebrew lines, mixed-up lines)
+  let fixing = false;
+  async function siteFixes() {
+    if (fixing || !db) return; fixing = true;
+    try {
+      // pasted from a Hebrew Tab4U page with no link to load again: flip the chords back in place
+      let flipped = false;
+      db.songs.forEach(x => {
+        if (!x.song || canReload(x) || (x.fixes || []).includes('rtl-1')) return;
+        if (x.site === 'Tab4U') { const s2 = E.flipSavedRtl(x.song); if (s2) { x.song = s2; flipped = true; } }
+        x.fixes = (x.fixes || []).concat('rtl-1'); flipped = true;
+      });
+      if (flipped) { save(); if (cur && cur.song) renderSong(); }
+      // songs with a link to the site: load each one again from the site
+      const list = db.songs.filter(x => canReload(x) && !(x.fixes || []).includes('site-1'));
+      let done = 0;
+      for (const x of list) {
+        if (document.visibilityState !== 'visible') break;
+        let song = null, ok = true;
+        try { song = await songFromSite(x); } catch (e) { ok = false; }
+        if (!ok) break; // no internet: try next time
+        // keep the saved version if the site gave something clearly worse
+        if (song && (!x.song || lyricCount(song) >= lyricCount(x.song) * 0.6)) { putSong(x, song); if (cur && cur.id === x.id) { steps = startSteps(x); renderSong(); } }
+        x.fixes = (x.fixes || []).concat('site-1'); done++;
+        if (done % 5 === 0) save();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      if (done) { save(); if (!cur) renderHome(); }
+    } finally { fixing = false; }
+  }
 
   /* login screen */
   function showLogin() {
@@ -475,7 +532,7 @@
 
   /* share / copy */
   function songText(withTitle) {
-    const body = E.toText(cur.song, steps);
+    const body = E.toText(cur.song, steps, true);
     const capo = capoNow() ? 'קאפו: שריג ' + capoNow() + '\n\n' : '';
     return withTitle ? [cur.title, cur.artist].filter(Boolean).join(' – ') + '\n' + (capo ? capo : '\n') + body : capo + body;
   }
@@ -800,7 +857,9 @@
     if (st0) { song = E.clean(st0.text, { capo: st0.capo, origChords: st0.origChords }); if (!song.blocks.length) song = null; else if (st0.meta) song.meta = st0.meta; }
     if (!song) {
       if (!text || !text.trim()) { toast('אין טקסט להדביק'); return; }
-      song = E.clean(E.dropNamed(text));
+      // a copy from a Hebrew Tab4U page keeps the chord rows in screen order: put them back over the right words
+      const t4 = /tab4u/i.test(text || '') || ((getPending() || {}).site === 'Tab4U');
+      song = E.clean(E.dropNamed(t4 ? E.flipRtlText(text) : text));
       if (/\n\S+\n\S+\n\S+\n/.test(text) && !html) setTimeout(() => toast('ההעתקה הגיעה בלי מבנה השורות, אז ניחשתי איפה כל שורה נגמרת', 4200), 3400);
     }
     if (!song.blocks.length) { toast('לא מצאתי אקורדים בטקסט. נסה להעתיק שוב את כל השיר', 3600); return; }
@@ -852,6 +911,7 @@
       ${cur.song ? `<button class="mi" data-a="copy">${IC.copy} העתק את השיר</button>` : ''}
       ${cur.song ? `<button class="mi" data-a="share">${IC.share} שתף לפתקים</button>` : ''}
       ${cur.song ? `<button class="mi" data-a="repaste">${IC.paste} הדבק גרסה חדשה</button>` : ''}
+      ${canReload(cur) ? `<button class="mi" data-a="reload">${IC.reload} טען מחדש מהאתר</button>` : ''}
       <button class="mi" data-a="open">${IC.ext} ${cur.url || site ? 'פתח את השיר ב' + (site ? '־' + esc(site.name) : 'אתר') : 'חפש את השיר באתרי האקורדים'}</button>
       <button class="mi" data-a="edit">${IC.edit} ערוך</button>
       <button class="mi red" data-a="del">${IC.trash} מחק שיר</button>
@@ -860,6 +920,7 @@
         const a = b.dataset.a;
         if (a === 'copy') { closeSheet(); if (await copyText(songText(true))) toast('השיר הועתק'); }
         if (a === 'share') { closeSheet(); $('#shareBtn').click(); }
+        if (a === 'reload') { closeSheet(); reloadFromSite(cur); }
         if (a === 'repaste') { closeSheet(); setTimeout(() => doPaste({ songId: cur.id }), 250); }
         if (a === 'open') { closeSheet(); setPending({ songId: cur.id }); window.open(cur.url || siteSearch(cur), '_blank', 'noopener'); }
         if (a === 'edit') editSong();

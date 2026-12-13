@@ -375,6 +375,78 @@
     const tl = textMeta(doc);
     return { text: out.join('\n'), capo: findCapo(tl), origChords: null, meta: detectMeta(tl), site: 'נגינה' };
   }
+  /* a chord row copied from a Hebrew page is in screen order (left to right) while the lyric under it reads right to left:
+     put each chord over the letter it stands above on the screen */
+  function isHebLine(t) { return /^[^\p{L}]*[\u0590-\u05FF]/u.test(t || ''); }
+  function rtlChordRow(chordRow, lyric) {
+    if (!isHebLine(lyric)) return chordRow;
+    const L = lyric.length;
+    const ch = chordTokens(chordRow).filter(t => !SEP.test(t.text)).map(t => ({ c: t.text, col: Math.max(0, L - t.col - t.text.length) }));
+    if (!ch.length) return chordRow;
+    ch.sort((a, b) => a.col - b.col);
+    let row = '';
+    ch.forEach(o => { const col = Math.max(o.col, row.length ? row.length + 1 : 0); row = row.padEnd(col, ' ') + o.c; });
+    return row;
+  }
+  function flipRtlText(raw) {
+    const lines = String(raw || '').replace(/\u00a0/g, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\t/g, '    ').split(/\r?\n/).map(l => l.replace(/\s+$/, ''));
+    return lines.map((l, i) => (isChordLine(l) && lines[i + 1] && !isChordLine(lines[i + 1]) && isHebLine(lines[i + 1])) ? rtlChordRow(l, lines[i + 1]) : l).join('\n');
+  }
+  /* songs saved before this fix from a Hebrew Tab4U page: flip the chords of each Hebrew line back */
+  function flipSavedRtl(song) {
+    let hit = false;
+    const blocks = song.blocks.map(b => b.map(e => {
+      if (!e.chords.length || e.lyric == null || e.row || !isHebLine(e.lyric)) return e;
+      const L = e.lyric.length; hit = true;
+      const ch = e.chords.map(c => Object.assign({}, c, { col: Math.max(0, L - c.col - c.c.length) })).sort((a, b) => a.col - b.col);
+      let end = -1; ch.forEach(c => { if (c.col <= end) c.col = end + 1; end = c.col + c.c.length; });
+      return Object.assign({}, e, { chords: ch });
+    }));
+    return hit ? Object.assign({}, song, { blocks }) : null;
+  }
+  /* נגנו: the song is kept inside the page's own data (the chords on the screen are drawn later), read it from there */
+  function fromNagnuState(html, doc) {
+    const m = String(html).match(/<script[^>]*type="qwik\/state"[^>]*>([\s\S]*?)<\/script>/);
+    if (!m) return null;
+    let S; try { S = JSON.parse(m[1]); } catch (e) { return null; }
+    const at = path => {
+      const p = String(path).split(' ').map(Number); let t = S[p[0] * 2], v = S[p[0] * 2 + 1];
+      for (const i of p.slice(1)) { let g = 0; while (t === 1 && g++ < 20) { const r = typeof v === 'string' ? at(v) : [S[v * 2], S[v * 2 + 1]]; t = r[0]; v = r[1]; } if (!Array.isArray(v)) return [0, null]; t = v[i * 2]; v = v[i * 2 + 1]; }
+      return [t, v];
+    };
+    const dec = (t, v, d) => {
+      if (d > 40) return null;
+      if (t === 0) return v;
+      if (t === 1) { const r = typeof v === 'string' ? at(v) : [S[v * 2], S[v * 2 + 1]]; return dec(r[0], r[1], d + 1); }
+      if (t === 3) return [undefined, null, true, false, ''][v];
+      if (t === 4 && Array.isArray(v)) { const a = []; for (let i = 0; i < v.length; i += 2) a.push(dec(v[i], v[i + 1], d + 1)); return a; }
+      if (t === 5 && Array.isArray(v)) { const o = {}; for (let i = 0; i < v.length; i += 4) o[dec(v[i], v[i + 1], d + 1)] = dec(v[i + 2], v[i + 3], d + 1); return o; }
+      return null;
+    };
+    let C = null;
+    const find = a => { if (C || !Array.isArray(a)) return; const i = a.indexOf('content'); if (i > 0 && a[i - 1] === 0 && a[i + 1] === 5) { try { C = dec(5, a[i + 2], 0); } catch (e) { C = null; } if (C && !Array.isArray(C.b)) C = null; if (C) return; } a.forEach(find); };
+    find(S);
+    if (!C || !C.b.some(x => x && x.k === 'ly' && x.c && x.c.length)) return null;
+    const out = []; let li = null, lyric = '', cl = '';
+    const put = (c, col) => { col = Math.max(col, cl.length ? cl.length + 1 : 0); cl = cl.padEnd(col, ' ') + c; };
+    const flush = () => { if (lyric.trim()) { if (cl) out.push(cl); out.push(lyric); } else if (cl.trim()) out.push('| ' + cl.trim().split(/\s+/).join(' | ') + ' |'); lyric = ''; cl = ''; };
+    C.b.forEach(x => {
+      if (!x) return;
+      if (x.i !== li) { flush(); li = x.i; if (x.s && out.length && out[out.length - 1] !== '') out.push(''); }
+      const c = (x.c || []).filter(t => typeof t === 'string' && isChordToken(t));
+      if (x.k === 'ins') { if (c.length) out.push('| ' + c.join(' | ') + ' |'); return; }
+      if (x.k !== 'ly') return;
+      const w = typeof x.w === 'string' ? x.w.trim() : '';
+      if (x.t || !w) { c.forEach(t => put(t, lyric.length + 1)); return; }
+      const start = lyric.length ? lyric.length + 1 : 0; lyric += (lyric.length ? ' ' : '') + w;
+      c.forEach((t, n) => put(t, start + Math.min(w.length - 1, Math.max(0, (x.p && +x.p[n]) || 0))));
+    });
+    flush();
+    while (out.length && out[out.length - 1] === '') out.pop();
+    if (out.filter(l => l && !/^\|/.test(l)).length < 4) return null;
+    const tl = doc ? textMeta(doc) : [];
+    return { text: out.join('\n'), capo: findCapo(tl), origChords: null, meta: detectMeta(tl), site: 'נגנו' };
+  }
   /* Tab4U: rows of <td class="chords"> and <td class="song">, read in order (a one-word lyric line fooled the generic reader) */
   function fromTab4uRows(doc) {
     // Hebrew songs use class "chords", English songs "chords_en"
@@ -384,11 +456,15 @@
     if (tds.filter(isCh).length < 2 || !tds.some(isSo)) return null;
     const out = []; let prevTable = null;
     const gap = () => { if (out.length && out[out.length - 1] !== '') out.push(''); };
-    tds.forEach(td => {
+    const txt = td => td.textContent.replace(/\u00a0/g, ' ').replace(/[\t\r\n]+/g, '').replace(/\s+$/, '');
+    tds.forEach((td, n) => {
       const t = td.closest('table'); if (prevTable && t !== prevTable) gap(); prevTable = t;
-      const s = td.textContent.replace(/\u00a0/g, ' ').replace(/[\t\r\n]+/g, '').replace(/\s+$/, '');
+      let s = txt(td);
       if (td.querySelector('.titLine')) { gap(); out.push(s.trim()); return; }
       if (!s.trim()) return; // an empty spacer row is not a gap between verses
+      // Hebrew songs: the chord row is written left to right above a right-to-left lyric, so the order flips
+      const nx = tds[n + 1];
+      if (isCh(td) && !/chords_en/.test(td.getAttribute('class') || '') && nx && isSo(nx) && !nx.querySelector('.titLine')) s = rtlChordRow(s, txt(nx));
       out.push(s);
     });
     if (!out.some(l => l.trim())) return null;
@@ -399,7 +475,7 @@
     if (!html || typeof DOMParser === 'undefined') return null;
     let doc; try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (e) { return null; }
     const cls = n => (n.getAttribute && n.getAttribute('class')) || '';
-    const byClass = fromNagnuClasses(doc) || fromNeginaClasses(doc) || fromTab4uRows(doc);
+    const byClass = fromNagnuState(html, doc) || fromNagnuClasses(doc) || fromNeginaClasses(doc) || fromTab4uRows(doc);
     if (byClass) return byClass;
     const lineEls = findLines(doc);
     if (!lineEls.length) return null;
@@ -637,12 +713,19 @@
   function eachChord(song, fn) { song.blocks.forEach(b => b.forEach(e => e.chords.forEach(fn))); }
 
   /* ---------- export plain text ---------- */
-  function toText(song, steps) {
+  function toText(song, steps, visual) {
     const flat = usesFlats(song);
     return song.blocks.map(b => b.map(e => {
       const chords = e.chords.map(c => ({ c: transposeChord(c.c, steps || 0, flat), col: c.col }));
       if (e.row || e.lyric === null) return chords.map(c => c.c).join('   ');
       if (!chords.length) return e.lyric;
+      // for Notes: a Hebrew line reads right to left, so its chord row is written in screen order and kept on the right
+      if (visual && isHebLine(e.lyric)) {
+        const L = e.lyric.length; let row = '';
+        chords.map(c => ({ c: c.c, p: Math.max(0, L - c.col - c.c.length) })).sort((a, b) => a.p - b.p)
+          .forEach(o => { const p = Math.max(o.p, row.length ? row.length + 1 : 0); row = row.padEnd(p, ' ') + o.c; });
+        return '\u200f\u2066' + row.padEnd(L, ' ') + '\u2069\n' + e.lyric;
+      }
       let line = '';
       chords.forEach(c => {
         let col = Math.max(c.col, line.length ? line.length + 1 : 0);
@@ -961,6 +1044,6 @@
     }));
     return hit ? Object.assign({}, song, { blocks }) : null;
   }
-  const api = { isNote, dropNotes, dropNamed, dropNamedSong, fromMarkers, tidy, polish, fill, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
+  const api = { flipRtlText, flipSavedRtl, isNote, dropNotes, dropNamed, dropNamedSong, fromMarkers, tidy, polish, fill, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
   if (typeof module !== 'undefined') module.exports = api; else root.CapoEngine = api;
 })(this);
