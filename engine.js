@@ -378,10 +378,11 @@
   /* a chord row copied from a Hebrew page is in screen order (left to right) while the lyric under it reads right to left:
      put each chord over the letter it stands above on the screen */
   function isHebLine(t) { return /^[^\p{L}]*[\u0590-\u05FF]/u.test(t || ''); }
-  function rtlChordRow(chordRow, lyric) {
+  // the chord row is right-aligned like the lyric, so count from its right edge (its trailing spaces included)
+  function rtlChordRow(chordRow, lyric, rowLen) {
     if (!isHebLine(lyric)) return chordRow;
-    const L = lyric.length;
-    const ch = chordTokens(chordRow).filter(t => !SEP.test(t.text)).map(t => ({ c: t.text, col: Math.max(0, L - t.col - t.text.length) }));
+    const R = rowLen && rowLen >= chordRow.replace(/\s+$/, '').length ? rowLen : lyric.length;
+    const ch = chordTokens(chordRow).filter(t => !SEP.test(t.text)).map(t => ({ c: t.text, col: Math.max(0, R - t.col - t.text.length) }));
     if (!ch.length) return chordRow;
     ch.sort((a, b) => a.col - b.col);
     let row = '';
@@ -389,8 +390,11 @@
     return row;
   }
   function flipRtlText(raw) {
-    const lines = String(raw || '').replace(/\u00a0/g, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\t/g, '    ').split(/\r?\n/).map(l => l.replace(/\s+$/, ''));
-    return lines.map((l, i) => (isChordLine(l) && lines[i + 1] && !isChordLine(lines[i + 1]) && isHebLine(lines[i + 1])) ? rtlChordRow(l, lines[i + 1]) : l).join('\n');
+    const rawLines = String(raw || '').replace(/\u00a0/g, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\t/g, '    ').split(/\r?\n/);
+    const lines = rawLines.map(l => l.replace(/\s+$/, ''));
+    // a chord row that kept its trailing spaces is measured from its right edge, like on the site
+    const rowLen = i => (rawLines[i].length > lines[i].length ? rawLines[i].length : 0);
+    return lines.map((l, i) => (isChordLine(l) && lines[i + 1] && !isChordLine(lines[i + 1]) && isHebLine(lines[i + 1])) ? rtlChordRow(l, lines[i + 1], rowLen(i)) : l).join('\n');
   }
   /* songs saved before this fix from a Hebrew Tab4U page: flip the chords of each Hebrew line back */
   function flipSavedRtl(song) {
@@ -464,7 +468,8 @@
       if (!s.trim()) return; // an empty spacer row is not a gap between verses
       // Hebrew songs: the chord row is written left to right above a right-to-left lyric, so the order flips
       const nx = tds[n + 1];
-      if (isCh(td) && !/chords_en/.test(td.getAttribute('class') || '') && nx && isSo(nx) && !nx.querySelector('.titLine')) s = rtlChordRow(s, txt(nx));
+      // the chord cell is right-aligned, so its trailing spaces set where each chord sits
+      if (isCh(td) && !/chords_en/.test(td.getAttribute('class') || '') && nx && isSo(nx) && !nx.querySelector('.titLine')) s = rtlChordRow(s, txt(nx), td.textContent.replace(/ /g, ' ').replace(/[\t\r\n]+/g, '').length);
       out.push(s);
     });
     if (!out.some(l => l.trim())) return null;

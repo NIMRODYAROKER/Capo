@@ -251,6 +251,26 @@
         await new Promise(r => setTimeout(r, 400));
       }
       if (done) { save(); if (!cur) renderHome(); }
+      // once: Hebrew Tab4U songs had their chords one word off (the chord row is right-aligned) - load them again
+      const KNOWN = { 'את מצילה אותי': 'https://www.tab4u.com/tabs/songs/67627_%D7%90%D7%91%D7%99%D7%94%D7%95_%D7%A4%D7%A0%D7%97%D7%A1%D7%95%D7%91_-_%D7%90%D7%AA_%D7%9E%D7%A6%D7%99%D7%9C%D7%94_%D7%90%D7%95%D7%AA%D7%99.html' };
+      db.songs.forEach(x => { if (!x.url && KNOWN[x.title] && x.site === 'Tab4U') x.url = KNOWN[x.title]; });
+      const heb = x => !!x.song && x.song.blocks.some(b => b.some(e => e.lyric && /[֐-׿]/.test(e.lyric)));
+      const list2 = db.songs.filter(x => canReload(x) && /\/\/www\.tab4u\.com\//.test(x.url) && !(x.fixes || []).includes('rtl-2'));
+      let done2 = 0;
+      for (const x of list2) {
+        if (document.visibilityState !== 'visible') break;
+        if (heb(x)) {
+          let song = null, ok = true;
+          try { song = await songFromSite(x); } catch (e) { ok = false; }
+          if (!ok) break; // no internet: try next time
+          // only the chords move; the tone he picked stays as it is
+          if (song && lyricCount(song) >= lyricCount(x.song) * 0.6) { x.prev = x.song; x.song = song; x.t = Date.now(); if (cur && cur.id === x.id) { steps = startSteps(x); renderSong(); } }
+          await new Promise(r => setTimeout(r, 400));
+        }
+        x.fixes = (x.fixes || []).concat('rtl-2'); done2++;
+        if (done2 % 5 === 0) save();
+      }
+      if (done2) { save(); if (!cur) renderHome(); }
     } finally { fixing = false; }
   }
 
