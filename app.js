@@ -478,7 +478,14 @@
     $('#scrim').classList.add('on'); $('#sheet').classList.add('on');
     if (onOpen) onOpen();
   }
-  function closeSheet() { $('#scrim').classList.remove('on'); $('#sheet').classList.remove('on'); }
+  function closeSheet() {
+    // leaving the new-song sheet: the search line starts empty next time
+    if ($('#q') && $('#sheet').classList.contains('on')) {
+      try { localStorage.removeItem('capo_addq'); } catch (e) { }
+      const p = getPending(); if (p && !p.songId) setPending(null);
+    }
+    $('#scrim').classList.remove('on'); $('#sheet').classList.remove('on');
+  }
   $('#scrim').onclick = closeSheet;
   // swipe down to close
   (function () {
@@ -515,7 +522,7 @@
   }
   /* look up the singer of a song by its name */
   function fillArtist(s) {
-    if (!s || s.artist || !s.title || s.title === 'שיר חדש') return;
+    if (!s || s.artist || !s.title || s.title === 'שיר חדש') return Promise.resolve();
     const k = E.lettersOnly(s.title);
     const local = (window.CAPO_SEED || []).concat(db.songs).find(x => x !== s && x.artist && E.lettersOnly(x.title) === k);
     const set = name => {
@@ -523,19 +530,30 @@
       if (cur && cur.id === s.id) { $('#sArtist').textContent = cur.artist; $('#mini span').textContent = cur.artist; }
       renderHome();
     };
-    if (local) { set(local.artist); return; }
-    fetch(API + '/suggest?q=' + encodeURIComponent(s.title), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+    if (local) { set(local.artist); return Promise.resolve(); }
+    return fetch(API + '/suggest?q=' + encodeURIComponent(s.title), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
       if (!d || s.artist) return;
-      const hit = (d.results || []).find(r => r.artist && E.lettersOnly(r.title) === k);
+      const rs = (d.results || []).filter(r => r.artist); const hit = rs.find(r => E.lettersOnly(r.title) === k) || (k.length >= 4 && rs.find(r => { const t = E.lettersOnly(r.title); return t.startsWith(k) || k.startsWith(t) && t.length >= 4; }));
       if (hit) set(hit.artist);
     }).catch(() => { });
+  }
+
+  /* songs saved before the singer was filled automatically: look it up once for each */
+  async function backfillArtists() {
+    const list = db.songs.filter(x => !x.artist && x.title && x.title !== 'שיר חדש' && !(x.fixes || []).includes('artist-1'));
+    for (const x of list) {
+      try { await fillArtist(x); } catch (e) { }
+      x.fixes = (x.fixes || []).concat('artist-1');
+      await new Promise(r => setTimeout(r, 400));
+    }
+    if (list.length) { save(); renderHome(); }
   }
 
   /* add song */
   function openAdd() {
     const p = getPending();
     let draft = null; try { draft = localStorage.getItem('capo_addq'); } catch (e) { }
-    const q = draft !== null ? draft : (p && !p.songId ? p.query : '') || '';
+    const q = (p && !p.songId ? p.query : '') || draft || '';
     openSheet(`
       <h2>שיר חדש</h2>
       ${p && !p.songId ? `<div class="pending">${IC.paste}<span>חזרת מהאתר? אם העתקת את השיר, הדבק אותו בתיבה למטה.</span></div>` : ''}
@@ -548,7 +566,7 @@
       <p class="hint">באתר: סמן את כל השיר והעתק. לא משנה אם נכנס גם טקסט מיותר, אני אנקה אותו.</p>
     `, () => {
       const inp = $('#q');
-      // remember what was typed, so leaving the sheet doesn't clear it
+      // remember what was typed while leaving the app to a chords site; closing the sheet clears it
       const keepQ = () => { try { localStorage.setItem('capo_addq', inp.value); } catch (e) { } const pp = getPending(); if (pp && !pp.songId && inp.value.trim()) setPending(Object.assign({}, pp, { query: inp.value.trim() })); };
       inp.addEventListener('input', keepQ);
       const sb = $('#searchAll');
@@ -815,7 +833,7 @@
   });
 
   load(); renderHome();
-  if (getAuth()) sync(true); else showLogin();
+  if (getAuth()) sync(true).then(() => setTimeout(backfillArtists, 1500)); else showLogin();
   if ('serviceWorker' in navigator) {
     const hadSW = !!navigator.serviceWorker.controller; let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW && !reloaded) { reloaded = true; location.reload(); } });
