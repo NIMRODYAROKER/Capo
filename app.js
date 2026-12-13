@@ -34,7 +34,9 @@
   let db;
   function load() {
     try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { db = null; }
-    if (!db) db = { songs: [], removed: [], seeded: false, font: 19, speed: 3 };
+    if (!db) db = { songs: [], removed: [], seeded: false, font: 19, speed: 3, spd3: true };
+    // auto-scroll got 3x slower per step: keep the same real speed he already had (old 1 = new 3)
+    if (!db.spd3) { db.speed = Math.max(1, Math.min(9, (db.speed || 1) * 3)); db.spd3 = true; save(); }
     if (!db.seeded) {
       (window.CAPO_SEED || []).forEach(s => {
         if (!db.songs.some(x => x.url === s.url)) db.songs.push({ id: uid(), title: s.title, artist: s.artist, site: s.site, url: s.url, song: null, t: 0 });
@@ -372,7 +374,8 @@
     };
     let list = db.songs.slice().sort((a, b) => rank(b) - rank(a));
     const fq = norm(findQ);
-    if (fq) list = list.filter(s => norm((s.title || '') + ' ' + (s.artist || '')).includes(fq));
+    if (fq) list = list.filter(s => norm((s.title || '') + ' ' + (s.artist || '')).includes(fq))
+      .map((s, i) => [s, closeness(s, fq), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0]);
     if (list.length) h = `<div class="list">${list.map(row).join('')}</div>`;
     else if (fq && db.songs.length) h = `<div class="nores">לא מצאתי שיר כזה בשירים שלך</div>`;
     if (!db.songs.length) h = `<div class="empty"><h3>עוד אין שירים</h3><p>לחץ על הפלוס למטה כדי להוסיף את השיר הראשון.</p></div>`;
@@ -382,6 +385,19 @@
 
   /* ---------- search my songs ---------- */
   let findQ = '';
+  // how close a song is to what was typed: smaller = closer (exact name, name starts with it, a word starts with it...)
+  function closeness(s, q) {
+    const t = norm(s.title || ''), a = norm(s.artist || ''), ws = q.split(' ').filter(Boolean);
+    const word = (txt, w) => (' ' + txt).includes(' ' + w);
+    if (t === q) return 0;
+    if (t.startsWith(q)) return 1;
+    if (word(t, q)) return 2;
+    if (t.includes(q)) return 3;
+    if (ws.every(w => word(t, w))) return 4;
+    if (a === q || a.startsWith(q)) return 5;
+    if (ws.every(w => word(t + ' ' + a, w))) return 6;
+    return 7;
+  }
   function norm(t) { return String(t).toLowerCase().replace(/[\u0591-\u05C7'"׳״\-.,]/g, '').replace(/\s+/g, ' ').trim(); }
   function closeFind() { findQ = ''; $('#findQ').value = ''; $('#findQ').blur(); $('#find').classList.remove('on'); $('#findBtn').classList.remove('on'); renderHome(); }
   $('#findBtn').onclick = () => {
@@ -553,7 +569,7 @@
   let raf = 0, acc = 0, last = 0;
   function tick(t) {
     const el = $('#song');
-    if (last) { acc += (t - last) / 1000 * (db.speed * 9); const px = Math.floor(acc); if (px) { el.scrollTop += px; acc -= px; } }
+    if (last) { acc += (t - last) / 1000 * (db.speed * 3); const px = Math.floor(acc); if (px) { el.scrollTop += px; acc -= px; } }
     last = t;
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) { stopScroll(); return; }
     raf = requestAnimationFrame(tick);
@@ -762,7 +778,9 @@
       // songs already saved in the app that match what was typed – shown first, right away
       const mineFor = v => {
         const ws = norm(v).split(' ').filter(Boolean);
+        const nq = ws.join(' ');
         return db.songs.filter(x => x.title && x.title !== 'שיר חדש' && ws.every(w => norm(x.title + ' ' + (x.artist || '')).includes(w)))
+          .map((x, i) => [x, closeness(x, nq), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0])
           .slice(0, 5).map(x => ({ title: x.title, artist: x.artist || '', mine: true }));
       };
       let timer = 0, reqN = 0;
