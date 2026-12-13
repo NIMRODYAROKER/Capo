@@ -510,7 +510,8 @@
   /* add song */
   function openAdd() {
     const p = getPending();
-    const q = p && !p.songId ? p.query : '';
+    let draft = ''; try { draft = localStorage.getItem('capo_addq') || ''; } catch (e) { }
+    const q = (p && !p.songId ? p.query : '') || draft;
     openSheet(`
       <h2>שיר חדש</h2>
       ${p && !p.songId ? `<div class="pending">${IC.paste}<span>חזרת מהאתר? אם העתקת את השיר, הדבק אותו בתיבה למטה.</span></div>` : ''}
@@ -523,6 +524,9 @@
       <p class="hint">באתר: סמן את כל השיר והעתק. לא משנה אם נכנס גם טקסט מיותר, אני אנקה אותו.</p>
     `, () => {
       const inp = $('#q');
+      // remember what was typed, so leaving the sheet doesn't clear it
+      const keepQ = () => { try { localStorage.setItem('capo_addq', inp.value); } catch (e) { } };
+      inp.addEventListener('input', keepQ);
       const sb = $('#searchAll');
       const box = $('#sugg');
       // the search button shows only after a song was picked from the suggestions
@@ -538,7 +542,7 @@
       const closeSugg = () => { box.innerHTML = ''; box.classList.remove('on'); };
       const pick = it => {
         inp.value = it.artist ? it.title + ' - ' + it.artist : it.title;
-        closeSugg(); inp.blur(); showGo(true);
+        keepQ(); closeSugg(); inp.blur(); showGo(true);
       };
       const render = list => {
         if (!list.length) { closeSugg(); return; }
@@ -713,7 +717,7 @@
     delete song.meta;
     if (from && !s.url) s.site = from;
     s.song = song; s.t = Date.now(); s.steps = 0; delete s.mode;
-    save(); setPending(null); closeSheet();
+    save(); setPending(null); try { localStorage.removeItem('capo_addq'); } catch (e) { } closeSheet();
     const st = E.stats(song);
     if (cur && cur.id === s.id) { steps = startSteps(s); renderSong(); wake(true); } else { renderHome(); openSong(s.id); }
     toast(st.filled ? `השיר מסודר. השלמתי אקורדים ב־${st.filled} שורות` : 'השיר מסודר ושמור', 3200);
