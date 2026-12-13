@@ -69,13 +69,18 @@
     if (renamed) save();
     // known line layouts for songs already saved on the phone (words per line only, no lyrics stored here)
     const LAYOUTS = [{ id: 'agrof-2', title: 'אגרוף', start: ['אז', 'הנה'], capo: 1,
-      map: '2 Em;1 Bm 2 C;D 4 Em;Bm 3 C D>;2 Em Bm 4 C;2 D 4 Em;1 Bm 2 C D>;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm7;2 Em 2 D;2 Am 3 Bm;2 Cmaj7 2 D D>;;1 Em;2 Bm 3 C;4 Am 1 Em;2 Bm 3 Cmaj7;2 D 1;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm;2 Em 2 D;3 Am 2 Bm7;2 Cmaj7 2 D;;|Em Em;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm;2 Em 2 D;1 Am 4 Bm;2 Cmaj7 2 D;;|C D Em Bm Cmaj7 D Em Bm;;2 Em;1 Bm 2 C+C' }];
+      map: '2 Em;1 Bm 2 C;D 4 Em;Bm 3 C D>;2 Em Bm 4 C;2 D 4 Em;1 Bm 2 C D>;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm7;2 Em 2 D;2 Am 3 Bm;2 Cmaj7 2 D D>;;1 Em;2 Bm 3 C;4 Am 1 Em;2 Bm 3 Cmaj7;2 D 1;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm;2 Em 2 D;3 Am 2 Bm7;2 Cmaj7 2 D;;|Em Em;;1 Am 2;Bm 2;Em 2 D;2 Am 1 Bm;1 Em 1 D;2 Am 2 Bm;2 Em 2 D;1 Am 4 Bm;2 Cmaj7 2 D;;|C D Em Bm Cmaj7 D Em Bm;;2 Em;1 Bm 2 C+C'  },
+      // GuitarTuna paste where the chords slid one line down: chord places as on Ultimate Guitar (fix: words that the paste glued together or split)
+      { id: 'mbir-1', title: 'My body isnt ready', start: ['Oh', 'oh'], fix: [['youAnd', 'you And'], ['kids a gain', 'kids again'], [' 2026Pop', '']],
+      map: 'Dm Bb F C;;F 3 C;5 Bb;3 F 3 C;Dm 4 C;6 Bb;5 F C 2;;Gm 4 Bb 2;F 4 C 3;Gm 4 Bb 2;F 3 C 2;;5 C;4 Bb;7 F 1 C;;Dm 4 C;7 Bb;5 F 1 C;;Gm 4 Bb 2;F 4 C 3;Gm 4 Bb 2;F 3 C 2;;Bb 3 C 3 Am 4 Dm;Bb 3 C 2 Am 3 Dm G>;;Gm 4 Bb 2;F 4 C 3;Gm 4 Bb 2;F 3 C 2;Gm 4 Bb 2;F 4 C 3;Gm 4 Bb 2;F 3 C 2 F>' }];
     let laid = false;
     db.songs.forEach(x => {
       const L = LAYOUTS.find(l => l.title === x.title);
       if (!L || !x.song || (x.fixes || []).includes(L.id)) return;
       if (!x.song.capo && L.capo) x.song.capo = L.capo;
-      const s2 = E.applyMap(x.song, L.start, L.map);
+      let src = x.song;
+      if (L.fix) { src = JSON.parse(JSON.stringify(x.song)); src.blocks.forEach(b => b.forEach(e => { if (e.lyric) L.fix.forEach(([a, z]) => { e.lyric = e.lyric.split(a).join(z); }); })); }
+      const s2 = E.applyMap(src, L.start, L.map);
       if (s2) { x.song = s2; x.fixes = (x.fixes || []).concat(L.id); laid = true; }
     });
     if (laid) save();
