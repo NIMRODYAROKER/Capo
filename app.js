@@ -104,6 +104,15 @@
       x.fixes = (x.fixes || []).concat('notes-1'); noted = true;
     });
     if (noted) save();
+    // side-by-side lines (two languages sung together) that an older version glued to the next line: split them back
+    let duoFix = false;
+    db.songs.forEach(x => {
+      if (!x.song || (x.fixes || []).includes('duo-1')) return;
+      const s2 = E.fixDuo(x.song);
+      if (s2) x.song = s2;
+      x.fixes = (x.fixes || []).concat('duo-1'); duoFix = true;
+    });
+    if (duoFix) save();
     dedupe();
     // songs saved before the line fix (one word per line): rebuild them
     let fixed = false;
@@ -412,7 +421,7 @@
     const flat = E.usesFlats(cur.song);
     const tc = c => esc(E.transposeChord(c, steps, flat));
     let anyFill = false;
-    const html = cur.song.blocks.map(b => '<div class="blk">' + b.map(e => {
+    const line = e => {
       if (e.row || e.lyric === null) return `<div class="crow">${e.chords.map(c => `<span class="c">${tc(c.c)}</span>`).join('')}</div>`;
       const dir = /^[^\p{L}]*[\u0590-\u05FF\u0600-\u06FF]/u.test(e.lyric) ? 'rtl' : 'ltr';
       if (!e.chords.length) return `<div class="ln" dir="${dir}">${esc(e.lyric)}</div>`;
@@ -430,7 +439,23 @@
         out += `<span class="a"><span class="c${c.f ? ' f' : ''}" dir="ltr">${tc(c.c)}</span><span>${esc(anchor)}</span></span>${esc(seg.slice(cut))}`;
       });
       return `<div class="ln hc" dir="${dir}">${out}</div>`;
-    }).join('') + '</div>').join('');
+    };
+    // two lyrics sung together side by side (e.g. Portuguese | English): two columns, like on the site
+    const blockHtml = b => {
+      let out = '', i = 0;
+      while (i < b.length) {
+        if (!E.isDuo(b[i])) { out += line(b[i]); i++; continue; }
+        let rows = '';
+        const first = E.splitDuo(b[i]), dir = /^[^\p{L}]*[\u0590-\u05FF\u0600-\u06FF]/u.test(first[0].lyric) ? 'rtl' : 'ltr';
+        while (i < b.length && (E.isDuo(b[i]) || (b[i].lyric && !b[i].row && E.isDuo(b[i - 1])))) {
+          const p = E.isDuo(b[i]) ? E.splitDuo(b[i]) : [b[i], null];
+          rows += `<div class="dc">${line(p[0])}</div><div class="dc">${p[1] ? line(p[1]) : ''}</div>`; i++;
+        }
+        out += `<div class="duo" dir="${dir}">${rows}</div>`;
+      }
+      return out;
+    };
+    const html = cur.song.blocks.map(b => '<div class="blk">' + blockHtml(b) + '</div>').join('');
     const cn = capoNow(), easyOn = steps === easySteps(cur.song);
     const capoTxt = cn ? `<b>קאפו</b> שריג ${cn}` : tone > 0 ? `<b>בלי קאפו</b> גבוה מהמקור` : `<b>בלי קאפו</b>`;
     const capoHtml = `<div class="capobar"><div class="capo">${capoTxt}</div><button class="easy${easyOn ? ' on' : ''}" id="easyBtn">${easyOn ? 'גרסה קלה' : 'רגיל'}</button></div>`;

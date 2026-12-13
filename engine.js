@@ -762,6 +762,35 @@
   function isRowE(e) { return e.row || e.lyric === null; }
   function chordsOf(text) { return chordTokens(text).filter(t => !SEP.test(t.text) && !(LABEL.test(t.text) && !isChordToken(t.text))).map(t => ({ c: t.text, col: t.col })); }
   function tailCol(e) { let col = (e.lyric || '').replace(/\s+$/, '').length + 1; e.chords.forEach(c => { col = Math.max(col, c.col + c.c.length + 1); }); return col; }
+  /* two lyrics sung together, side by side on one line (e.g. Portuguese | English): a wide gap splits them */
+  const DUO = /\S( {6,})(?=\S)/;
+  function isDuo(e) { return !!(e && !isRowE(e) && e.lyric && DUO.test(e.lyric.replace(/^\s+/, ''))); }
+  function splitDuo(e) {
+    const m = DUO.exec(e.lyric); if (!m) return null;
+    const lEnd = m.index + 1, rStart = lEnd + m[1].length, mid = (lEnd + rStart) / 2;
+    const L = { lyric: e.lyric.slice(0, lEnd), chords: [] }, R = { lyric: e.lyric.slice(rStart), chords: [] };
+    (e.chords || []).forEach(c => { if (c.col < mid) L.chords.push(Object.assign({}, c)); else R.chords.push(Object.assign({}, c, { col: Math.max(0, c.col - rStart) })); });
+    return [L, R];
+  }
+  /* saved songs where an older version glued the next line onto the end of a side-by-side line: put it back on its own line */
+  function fixDuo(song) {
+    let hit = false;
+    const blocks = song.blocks.map(b => {
+      const out = [];
+      b.forEach((e, i) => {
+        if (!isDuo(e) || i !== b.length - 1 || !isDuo(b[i - 1])) { out.push(e); return; }
+        const m = DUO.exec(e.lyric), rStart = m.index + 1 + m[1].length, right = e.lyric.slice(rStart);
+        const sp = right.lastIndexOf(' '); if (sp < 1) { out.push(e); return; }
+        const wStart = rStart + sp + 1, inW = (e.chords || []).filter(c => c.col >= wStart);
+        if (inW.length !== 1 || inW[0].col === wStart) { out.push(e); return; }
+        hit = true;
+        out.push({ lyric: e.lyric.slice(0, rStart + sp), chords: e.chords.filter(c => c.col < wStart) });
+        out.push({ lyric: e.lyric.slice(wStart), chords: [Object.assign({}, inW[0], { col: inW[0].col - wStart })] });
+      });
+      return out;
+    });
+    return hit ? Object.assign({}, song, { blocks }) : null;
+  }
   function joinLines(a, b) { // b goes after a on the same line
     const al = a.lyric.replace(/\s+$/, ''), off = al.length + 1;
     let last = -1; const ch = a.chords.slice();
@@ -835,6 +864,7 @@
         const e = b[i];
         if (isRowE(e) || !e.lyric || /\s/.test(e.lyric.trim())) continue;
         const p = b[i - 1], n = b[i + 1];
+        if (isDuo(p)) continue;
         if (p && !isRowE(p) && p.lyric) { b[i - 1] = joinLines(p, e); b.splice(i, 1); i -= 2; if (i < -1) i = -1; continue; }
         if (n && !isRowE(n) && n.lyric) { b[i] = joinLines(e, n); b.splice(i + 1, 1); i--; continue; }
       }
@@ -844,7 +874,7 @@
     blocks = blocks.map(b => {
       for (let i = 1; i < b.length; i++) {
         const e = b[i], p = b[i - 1];
-        if (isRowE(e) || !e.lyric || e.chords.length || e.lyric.trim().split(/\s+/).length > 2 || isRowE(p) || !p.lyric || !p.chords.length) continue;
+        if (isRowE(e) || !e.lyric || e.chords.length || e.lyric.trim().split(/\s+/).length > 2 || isRowE(p) || !p.lyric || !p.chords.length || isDuo(p)) continue;
         b[i - 1] = joinLines(p, e); b.splice(i, 1); i--;
       }
       return b;
@@ -853,7 +883,7 @@
     blocks = blocks.map(b => {
       for (let i = 2; i < b.length; i++) {
         const e = b[i], r = b[i - 1], p = b[i - 2];
-        if (isRowE(e) || !e.lyric || /\s/.test(e.lyric.trim()) || !isRowE(r) || isRowE(p) || !p.lyric) continue;
+        if (isRowE(e) || !e.lyric || /\s/.test(e.lyric.trim()) || !isRowE(r) || isRowE(p) || !p.lyric || isDuo(p)) continue;
         r.chords.forEach(c => p.chords.push({ c: c.c, col: tailCol(p), f: c.f }));
         b[i - 2] = joinLines(p, e); b.splice(i - 1, 2); i -= 2;
       }
@@ -869,7 +899,7 @@
           let col = 0; const ch = b[0].chords.slice();
           last.chords.forEach(c => { ch.push({ c: c.c, col, f: c.f }); col += c.c.length + 1; });
           prev[prev.length - 1] = { chords: ch.sort((x, y) => x.col - y.col), lyric: b[0].lyric.trim() };
-        } else prev[prev.length - 1] = joinLines(last, b[0]);
+        } else if (isDuo(last)) { b3.push(b); return; } else prev[prev.length - 1] = joinLines(last, b[0]);
         while (b3.length > 1 && single(b3[b3.length - 1])) {
           const pb = b3[b3.length - 2], pl = pb[pb.length - 1];
           if (isRowE(pl) || !pl.lyric) break;
@@ -1044,6 +1074,6 @@
     }));
     return hit ? Object.assign({}, song, { blocks }) : null;
   }
-  const api = { flipRtlText, flipSavedRtl, isNote, dropNotes, dropNamed, dropNamedSong, fromMarkers, tidy, polish, fill, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
+  const api = { isDuo, splitDuo, fixDuo, flipRtlText, flipSavedRtl, isNote, dropNotes, dropNamed, dropNamedSong, fromMarkers, tidy, polish, fill, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
   if (typeof module !== 'undefined') module.exports = api; else root.CapoEngine = api;
 })(this);
