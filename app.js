@@ -653,9 +653,15 @@
       };
       const render = list => {
         if (!list.length) { closeSugg(); return; }
-        box.innerHTML = list.map((it, i) => `<button type="button" class="sg" data-i="${i}"><b>${esc(it.title)}</b>${it.artist ? `<span>${esc(it.artist)}</span>` : ''}</button>`).join('');
+        box.innerHTML = list.map((it, i) => `<button type="button" class="sg${it.mine ? ' mine' : ''}" data-i="${i}"><b>${esc(it.title)}</b>${it.artist || it.mine ? `<span>${esc(it.artist || '')}${it.mine ? `<em>שמור אצלך</em>` : ''}</span>` : ''}</button>`).join('');
         box.classList.add('on');
         box.querySelectorAll('.sg').forEach(b => { b.onpointerdown = ev => ev.preventDefault(); b.onclick = () => pick(list[+b.dataset.i]); });
+      };
+      // songs already saved in the app that match what was typed – shown first, right away
+      const mineFor = v => {
+        const ws = norm(v).split(' ').filter(Boolean);
+        return db.songs.filter(x => x.title && x.title !== 'שיר חדש' && ws.every(w => norm(x.title + ' ' + (x.artist || '')).includes(w)))
+          .slice(0, 5).map(x => ({ title: x.title, artist: x.artist || '', mine: true }));
       };
       let timer = 0, reqN = 0;
       inp.addEventListener('input', () => {
@@ -664,19 +670,21 @@
         clearTimeout(timer);
         if (v.length < 2) { closeSugg(); return; }
         const n = ++reqN;
+        const mine = mineFor(v);
+        render(mine);
         timer = setTimeout(() => {
           fetch(API + '/suggest?q=' + encodeURIComponent(v), { cache: 'no-store' })
             .then(r => { if (!r.ok) throw 0; return r.json(); }).then(d => {
               if (n !== reqN) return;
-              const seen = new Set();
+              const seen = new Set(mine.map(x => E.lettersOnly(x.title)));
               const web = [];
               (d.results || []).forEach(r => {
                 const title = String(r.title || '').trim();
                 const artist = String(r.artist || '').trim();
-                const id = norm(title) + '|' + norm(artist);
-                if (!title || seen.has(id)) return; seen.add(id); web.push({ title, artist });
+                const id = E.lettersOnly(title) + '|' + E.lettersOnly(artist);
+                if (!title || seen.has(id) || seen.has(E.lettersOnly(title))) return; seen.add(id); web.push({ title, artist });
               });
-              render(web.slice(0, 6));
+              render(mine.concat(web).slice(0, 12));
             }).catch(() => { });
         }, 250);
       });

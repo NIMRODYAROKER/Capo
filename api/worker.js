@@ -130,15 +130,17 @@ export default {
           .then(r => r.ok ? (type === 'json' ? r.json() : r.text()) : null).catch(() => null);
         const ent = t => t.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
         const enc = encodeURIComponent(q);
-        const [t4, ng, nn] = await Promise.all([
+        const [t4, ng, nn, dz] = await Promise.all([
           get('https://www.tab4u.com/resultsSimple?tab=songs&q=' + enc, 'text'),
           get('https://www.nagnu.co.il/next-api/anon/search/autocomplete?q=' + enc, 'json'),
-          get('https://negina.co.il/search-artists-and-songs?query=' + enc, 'json')
+          get('https://negina.co.il/search-artists-and-songs?query=' + enc, 'json'),
+          // מאגר שירים ענק (עברית ולועזית) – משלים שירים שאתרי האקורדים לא מצאו
+          get('https://api.deezer.com/search?limit=25&q=' + enc, 'json')
         ]);
-        const lists = [[], [], []];
+        const lists = [[], [], [], []];
         if (t4) {
           const re = /href="(tabs\/songs\/[^"]+)"[\s\S]*?class="sNameI19">([\s\S]*?)<\/div>\s*<div class="aNameI19">([\s\S]*?)<\/div>/g;
-          let m; while ((m = re.exec(t4)) && lists[0].length < 10) lists[0].push({ title: ent(m[2]).replace(/\s*\/\s*$/, ''), artist: ent(m[3]), site: 'Tab4U' });
+          let m; while ((m = re.exec(t4)) && lists[0].length < 15) lists[0].push({ title: ent(m[2]).replace(/\s*\/\s*$/, ''), artist: ent(m[3]), site: 'Tab4U' });
         }
         ((ng && ng.data && ng.data.results) || []).forEach(x => {
           if (x.type !== 'song' || !x.name) return;
@@ -146,19 +148,26 @@ export default {
           lists[1].push(i > 0 ? { title: x.name.slice(0, i).trim(), artist: x.name.slice(i + 3).trim(), site: 'נגנו' } : { title: x.name.trim(), artist: '', site: 'נגנו' });
         });
         (Array.isArray(nn) ? nn : []).forEach(x => { if (x.type === 'song' && x.name) lists[2].push({ title: String(x.name).trim(), artist: String(x.artistName || '').trim(), site: 'נגינה' }); });
+        ((dz && dz.data) || []).forEach(x => {
+          const title = String(x.title_short || x.title || '').replace(/\s*[(\[][^)\]]*(feat|ft\.|remaster|version|live|edit|mix)[^)\]]*[)\]]/gi, '').trim();
+          if (title && x.artist && x.artist.name) lists[3].push({ title, artist: String(x.artist.name).trim(), site: 'deezer' });
+        });
         // קודם שירים שבאמת מתאימים למה שהוקלד, ואז השאר; משלבים בין האתרים ומורידים כפילויות
         const norm = t => String(t).replace(/["'׳״`\-–,.()]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
         const words = norm(q).split(' ').filter(Boolean);
         // ניקוד: כמה מהמילים שהוקלדו מופיעות, ובונוס לשם שיר שמתחיל כמו מה שהוקלד
-        const score = x => { const t = norm(x.title + ' ' + x.artist); let s = words.filter(w => t.includes(w)).length * 10; if (norm(x.title).startsWith(words[0] || '')) s += 5; if (t.includes(norm(q))) s += 20; return s; };
+        // שירים מאתרי האקורדים מקבלים עדיפות קטנה כשההתאמה שווה
+        const score = x => { const t = norm(x.title + ' ' + x.artist); let s = words.filter(w => t.includes(w)).length * 10; if (norm(x.title).startsWith(words[0] || '')) s += 5; if (t.includes(norm(q))) s += 20; if (x.site !== 'deezer') s += 3; return s; };
         const seen = new Set(), all = [];
-        for (let i = 0; i < 12; i++) lists.forEach(l => {
+        for (let i = 0; i < 25; i++) lists.forEach(l => {
           const x = l[i]; if (!x || !x.title) return;
           const k = norm(x.title) + '|' + norm(x.artist); if (seen.has(k)) return; seen.add(k);
           all.push({ title: x.title, artist: x.artist, s: score(x), o: all.length });
         });
         all.sort((a, b) => b.s - a.s || a.o - b.o);
-        return json(req, { results: all.slice(0, 8).map(x => ({ title: x.title, artist: x.artist })) });
+        // רק תוצאות שיש בהן לפחות מילה אחת ממה שהוקלד
+        const good = all.filter(x => x.s >= 10);
+        return json(req, { results: (good.length ? good : all).slice(0, 15).map(x => ({ title: x.title, artist: x.artist })) });
       }
 
       if (p === '/status' && req.method === 'GET') {
