@@ -85,6 +85,16 @@
       x.fixes = (x.fixes || []).concat('tidy-1');
     });
     if (tidied) save();
+    // chord names written inside the lyric, like "(B flat major)": take them out of saved songs
+    let named = false;
+    db.songs.forEach(x => {
+      if (!x.song || (x.fixes || []).includes('named-1')) return;
+      const s2 = E.dropNamedSong(x.song);
+      if (s2) { x.song = s2; named = true; }
+      x.fixes = (x.fixes || []).concat('named-1'); named = true;
+    });
+    if (named) save();
+    dedupe();
     // songs saved before the line fix (one word per line): rebuild them
     let fixed = false;
     db.songs.forEach(x => { if (x.song && E.isWordPerLine(x.song)) { x.song = E.repair(x.song); fixed = true; } });
@@ -140,7 +150,7 @@
       if (S[x.id] === lh || x.u > (mine.u || 0)) { replaceSong(mine, x.data, x.id, x.u); S[x.id] = sh; changed = true; }
     });
     setSyncMap(S);
-    if (changed) { save(true); if (cur) { const c = db.songs.find(s => s.id === cur.id); if (c) { cur = c; renderSong(); } } else renderHome(); }
+    if (changed) { dedupe(); save(true); if (cur) { const c = db.songs.find(s => s.id === cur.id); if (c) { cur = c; renderSong(); } } else renderHome(); }
   }
   async function push() {
     const S = syncMap(), ids = new Set(), changes = [], hs = {};
@@ -514,11 +524,41 @@
   function searchAll(q) { return 'https://www.google.com/search?q=' + enc(q + ' אקורדים (' + Object.values(DOMAINS).map(d => 'site:' + d).join(' OR ') + ')'); }
   function siteSearch(s) { const d = DOMAINS[s.site]; const q = (s.title || '') + ' ' + (s.artist || ''); return d ? 'https://www.google.com/search?q=' + enc('site:' + d + ' ' + q) : searchAll(q.trim()); }
 
-  /* a song that's already saved with chords: same name, and the same singer if both are known */
-  function findDup(title, artist) {
+  /* a song that's already saved: same name, and the same singer if both are known */
+  function findDup(title, artist, notId) {
     const t = E.lettersOnly(title), a = E.lettersOnly(artist);
     if (!t || title === 'שיר חדש') return null;
-    return db.songs.find(x => x.song && E.lettersOnly(x.title) === t && (!a || !x.artist || E.lettersOnly(x.artist) === a)) || null;
+    const same = x => x.id !== notId && E.lettersOnly(x.title) === t && (!a || !x.artist || E.lettersOnly(x.artist) === a);
+    return db.songs.find(x => x.song && same(x)) || db.songs.find(same) || null;
+  }
+  /* the same song saved twice: keep one (the one with chords, newest), the others are removed here and on the server */
+  function dedupe() {
+    const groups = {};
+    db.songs.forEach(x => { const k = E.lettersOnly(x.title); if (k && x.title !== 'שיר חדש') (groups[k] = groups[k] || []).push(x); });
+    const drop = new Set();
+    Object.values(groups).forEach(g => {
+      if (g.length < 2) return;
+      // different singers with the same song name are different songs
+      const byA = {};
+      g.forEach(x => { const a = E.lettersOnly(x.artist); (byA[a] = byA[a] || []).push(x); });
+      const named = Object.keys(byA).filter(a => a);
+      if (named.length === 1 && byA['']) { byA[named[0]] = byA[named[0]].concat(byA['']); delete byA['']; }
+      Object.values(byA).forEach(list => {
+        if (list.length < 2) return;
+        list.sort((a, b) => (b.song ? 1 : 0) - (a.song ? 1 : 0) || (b.t || 0) - (a.t || 0));
+        const keep = list[0];
+        list.slice(1).forEach(x => {
+          if (!keep.artist && x.artist) keep.artist = x.artist;
+          if (!keep.url && x.url) { keep.url = x.url; if (x.site) keep.site = x.site; }
+          drop.add(x);
+        });
+      });
+    });
+    if (!drop.size) return false;
+    db.songs = db.songs.filter(x => !drop.has(x));
+    if (cur && drop.has(cur)) { const k = db.songs.find(x => E.lettersOnly(x.title) === E.lettersOnly(cur.title)); if (k) cur = k; }
+    save();
+    return true;
   }
   /* look up the singer of a song by its name */
   function fillArtist(s) {
@@ -527,7 +567,7 @@
     const local = (window.CAPO_SEED || []).concat(db.songs).find(x => x !== s && x.artist && E.lettersOnly(x.title) === k);
     const set = name => {
       s.artist = String(name).trim(); save();
-      if (cur && cur.id === s.id) { $('#sArtist').textContent = cur.artist; $('#mini span').textContent = cur.artist; }
+      if (cur && cur.id === s.id) { $('#sArtist').textContent = cur.artist; $('#mini span').textContent = cur.artist; renderSong(); }
       renderHome();
     };
     if (local) { set(local.artist); return Promise.resolve(); }
@@ -535,15 +575,29 @@
       if (!d || s.artist) return;
       const rs = (d.results || []).filter(r => r.artist); const hit = rs.find(r => E.lettersOnly(r.title) === k) || (k.length >= 4 && rs.find(r => { const t = E.lettersOnly(r.title); return t.startsWith(k) || k.startsWith(t) && t.length >= 4; }));
       if (hit) set(hit.artist);
-    }).catch(() => { });
+    }).catch(() => { }).then(() => {
+      if (s.artist) return;
+      // not on the chord sites (often songs in English): look it up in the iTunes song list
+      const clean = t => E.lettersOnly(String(t || '').replace(/\s*[(\[].*?[)\]]/g, '').replace(/\s+-\s+.*$/, ''));
+      return fetch('https://itunes.apple.com/search?country=IL&media=music&entity=song&limit=15&term=' + encodeURIComponent(s.title), { cache: 'no-store' })
+        .then(r => r.ok ? r.json() : null).then(d => {
+          if (!d || s.artist) return;
+          const hit = (d.results || []).find(r => r.artistName && clean(r.trackName) === k);
+          if (!hit) return;
+          // the real way the name is written ("My Body Isn't Ready")
+          const real = String(hit.trackName).replace(/\s*[(\[].*?[)\]]/g, '').trim();
+          if (real && E.lettersOnly(real) === k) s.title = real;
+          set(hit.artistName);
+        }).catch(() => { });
+    });
   }
 
   /* songs saved before the singer was filled automatically: look it up once for each */
   async function backfillArtists() {
-    const list = db.songs.filter(x => !x.artist && x.title && x.title !== 'שיר חדש' && !(x.fixes || []).includes('artist-1'));
+    const list = db.songs.filter(x => !x.artist && x.title && x.title !== 'שיר חדש' && !(x.fixes || []).includes('artist-2'));
     for (const x of list) {
       try { await fillArtist(x); } catch (e) { }
-      x.fixes = (x.fixes || []).concat('artist-1');
+      x.fixes = (x.fixes || []).concat('artist-2');
       await new Promise(r => setTimeout(r, 400));
     }
     if (list.length) { save(); renderHome(); }
@@ -729,7 +783,7 @@
     if (st0) { song = E.clean(st0.text, { capo: st0.capo, origChords: st0.origChords }); if (!song.blocks.length) song = null; else if (st0.meta) song.meta = st0.meta; }
     if (!song) {
       if (!text || !text.trim()) { toast('אין טקסט להדביק'); return; }
-      song = E.clean(text);
+      song = E.clean(E.dropNamed(text));
       if (/\n\S+\n\S+\n\S+\n/.test(text) && !html) setTimeout(() => toast('ההעתקה הגיעה בלי מבנה השורות, אז ניחשתי איפה כל שורה נגמרת', 4200), 3400);
     }
     if (!song.blocks.length) { toast('לא מצאתי אקורדים בטקסט. נסה להעתיק שוב את כל השיר', 3600); return; }
@@ -752,7 +806,7 @@
     if (!s && meta.title) s = db.songs.find(x => !x.song && x.title === meta.title) || null;
     if (!s) {
       const q0 = ctx.query ? ctx.query.split(/\s+[-–]\s+/) : [];
-      const dup = findDup(meta.title || q0[0] || '', meta.artist || q0[1] || '');
+      const dup = findDup(meta.title || q0[0] || '', meta.artist || q0[1] || '') || (meta.title && q0[0] ? findDup(q0[0], q0[1] || '') : null);
       if (dup) { setPending(null); try { localStorage.removeItem('capo_addq'); } catch (e) { } closeSheet(); openSong(dup.id); toast('השיר הזה כבר נמצא אצלך, לא הוספתי עוד עותק', 3400); return; }
       let title = meta.title || '', artist = meta.artist || '';
       if (!title && ctx.query) {

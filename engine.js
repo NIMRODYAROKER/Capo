@@ -450,7 +450,13 @@
   /* GuitarTuna and similar: each line is its chords one per line, then the lyric with "(A minor)" / "(E7)" marks where each chord falls */
   const MARK = /\(\s*([A-G](?:#|b|♯|♭)?\s+(?:major|minor)|[A-G][^\s()]{0,9})\s*\)/g;
   function isMark(inner) { inner = inner.trim(); return /^[A-G](?:#|b|♯|♭)?\s+(?:major|minor)$/.test(inner) || isChordToken(inner); }
+  /* "(B flat major)" / "(F sharp minor)" spelled out: write them as "(Bb major)" / "(F# minor)" */
+  function namedMarks(t) { return String(t || '').replace(/\(\s*([A-G])\s*(?:(flat|sharp)\s*)?(major|minor)\s*\)/gi, (m, n, fs, q) => '(' + n.toUpperCase() + (fs ? (/^f/i.test(fs) ? 'b' : '#') : '') + ' ' + q.toLowerCase() + ')'); }
+  /* chord names written inside the lyric: removed, the chords stay above the words */
+  const NAMED = /\s?\(\s*[A-G](?:#|b|♯|♭)?\s*(?:(?:flat|sharp)\s*)?(?:major|minor)\s*\)/gi;
+  function dropNamed(t) { return String(t || '').replace(NAMED, ''); }
   function fromMarkers(raw) {
+    raw = namedMarks(raw);
     // keep spaces at the end of a row: they tell where a word ends
     const lines = String(raw || '').replace(/\u00a0/g, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\t/g, '    ').split(/\r?\n/);
     let marks = 0; lines.forEach(l => { let m; MARK.lastIndex = 0; while ((m = MARK.exec(l))) if (isMark(m[1])) marks++; });
@@ -900,6 +906,26 @@
     return s2.blocks.length ? s2 : null;
   }
 
-  const api = { fromMarkers, tidy, polish, fill, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
+  /* a saved song with "(B flat major)" left in its lyrics: take them out and move the chords with the words */
+  function dropNamedSong(song) {
+    if (!song || !song.blocks) return null;
+    let hit = false;
+    const blocks = song.blocks.map(b => b.map(e => {
+      if (!e.lyric || !(NAMED.lastIndex = 0, NAMED.test(e.lyric))) return e;
+      hit = true; NAMED.lastIndex = 0;
+      const map = []; let out = '', m, pos = 0;
+      const keep = (from, to) => { for (let i = from; i < to; i++) { map[i] = out.length; out += e.lyric[i]; } };
+      while ((m = NAMED.exec(e.lyric))) { keep(pos, m.index); for (let i = m.index; i < m.index + m[0].length; i++) map[i] = out.length; pos = m.index + m[0].length; }
+      keep(pos, e.lyric.length);
+      const lead = out.length - out.replace(/^\s+/, '').length;
+      const lyric = out.replace(/\s{2,}/g, ' ').trim();
+      const at = c => Math.max(0, Math.min((c >= e.lyric.length ? out.length + (c - e.lyric.length) : map[c]) - lead, Math.max(lyric.length, 0) + 6));
+      let last = -2;
+      const chords = (e.chords || []).map(c => { let col = at(c.col); if (col < last + 2) col = last + 2; last = col + String(c.c).length - 1; return Object.assign({}, c, { col }); });
+      return Object.assign({}, e, { lyric, chords });
+    }));
+    return hit ? Object.assign({}, song, { blocks }) : null;
+  }
+  const api = { dropNamed, dropNamedSong, fromMarkers, tidy, polish, fill, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
   if (typeof module !== 'undefined') module.exports = api; else root.CapoEngine = api;
 })(this);
