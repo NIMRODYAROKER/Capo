@@ -120,26 +120,43 @@ export default {
     try {
       if (p === '/' && req.method === 'GET') return json(req, { app: 'capo', ok: true });
 
-      // הצעות לשמות שירים מתוך החיפוש של אתר האקורדים Tab4U
+      // הצעות לשמות שירים מתוך החיפוש של אתרי האקורדים (Tab4U, נגנו, נגינה)
       if (p === '/suggest' && req.method === 'GET') {
         if (!origin || !ORIGINS.includes(origin)) return err(req, 'forbidden', 403);
         const q = String(url.searchParams.get('q') || '').trim().slice(0, 80);
         if (q.length < 2) return json(req, { results: [] });
-        const r = await fetch('https://www.tab4u.com/resultsSimple?tab=songs&q=' + encodeURIComponent(q), {
-          headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'accept-language': 'he-IL,he;q=0.9' },
-          cf: { cacheTtl: 3600 }
-        });
-        const html = r.ok ? await r.text() : '';
-        const strip = t => t.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-        const results = []; const seen = new Set();
-        const re = /href="(tabs\/songs\/[^"]+)"[\s\S]*?class="sNameI19">([\s\S]*?)<\/div>\s*<div class="aNameI19">([\s\S]*?)<\/div>/g;
-        let m;
-        while ((m = re.exec(html)) && results.length < 8) {
-          const title = strip(m[2]).replace(/\s*\/\s*$/, ''), artist = strip(m[3]);
-          const k = title + '|' + artist; if (!title || seen.has(k)) continue; seen.add(k);
-          results.push({ title, artist, link: 'https://www.tab4u.com/' + m[1] });
+        const H = { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'accept-language': 'he-IL,he;q=0.9' };
+        const get = (u, type) => fetch(u, { headers: H, cf: { cacheTtl: 3600 } })
+          .then(r => r.ok ? (type === 'json' ? r.json() : r.text()) : null).catch(() => null);
+        const ent = t => t.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+        const enc = encodeURIComponent(q);
+        const [t4, ng, nn] = await Promise.all([
+          get('https://www.tab4u.com/resultsSimple?tab=songs&q=' + enc, 'text'),
+          get('https://www.nagnu.co.il/next-api/anon/search/autocomplete?q=' + enc, 'json'),
+          get('https://negina.co.il/search-artists-and-songs?query=' + enc, 'json')
+        ]);
+        const lists = [[], [], []];
+        if (t4) {
+          const re = /href="(tabs\/songs\/[^"]+)"[\s\S]*?class="sNameI19">([\s\S]*?)<\/div>\s*<div class="aNameI19">([\s\S]*?)<\/div>/g;
+          let m; while ((m = re.exec(t4)) && lists[0].length < 10) lists[0].push({ title: ent(m[2]).replace(/\s*\/\s*$/, ''), artist: ent(m[3]), site: 'Tab4U' });
         }
-        return json(req, { results });
+        ((ng && ng.data && ng.data.results) || []).forEach(x => {
+          if (x.type !== 'song' || !x.name) return;
+          const i = x.name.lastIndexOf(' - ');
+          lists[1].push(i > 0 ? { title: x.name.slice(0, i).trim(), artist: x.name.slice(i + 3).trim(), site: 'נגנו' } : { title: x.name.trim(), artist: '', site: 'נגנו' });
+        });
+        (Array.isArray(nn) ? nn : []).forEach(x => { if (x.type === 'song' && x.name) lists[2].push({ title: String(x.name).trim(), artist: String(x.artistName || '').trim(), site: 'נגינה' }); });
+        // קודם שירים שבאמת מתאימים למה שהוקלד, ואז השאר; משלבים בין האתרים ומורידים כפילויות
+        const norm = t => String(t).replace(/["'׳״`\-–,.()]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+        const words = norm(q).split(' ').filter(Boolean);
+        const fits = x => { const t = norm(x.title + ' ' + x.artist); return words.every(w => t.includes(w)); };
+        const seen = new Set(), good = [], rest = [];
+        for (let i = 0; i < 12; i++) lists.forEach(l => {
+          const x = l[i]; if (!x || !x.title) return;
+          const k = norm(x.title) + '|' + norm(x.artist); if (seen.has(k)) return; seen.add(k);
+          (fits(x) ? good : rest).push({ title: x.title, artist: x.artist });
+        });
+        return json(req, { results: good.concat(rest).slice(0, 8) });
       }
 
       if (p === '/status' && req.method === 'GET') {
