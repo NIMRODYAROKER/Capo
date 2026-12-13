@@ -126,7 +126,7 @@ export default {
         const q = String(url.searchParams.get('q') || '').trim().slice(0, 80);
         if (q.length < 2) return json(req, { results: [] });
         const r = await fetch('https://www.tab4u.com/resultsSimple?tab=songs&q=' + encodeURIComponent(q), {
-          headers: { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1', 'accept-language': 'he-IL,he;q=0.9' },
+          headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'accept-language': 'he-IL,he;q=0.9' },
           cf: { cacheTtl: 3600 }
         });
         const html = r.ok ? await r.text() : '';
@@ -139,7 +139,7 @@ export default {
           const k = title + '|' + artist; if (!title || seen.has(k)) continue; seen.add(k);
           results.push({ title, artist, link: 'https://www.tab4u.com/' + m[1] });
         }
-        return json(req, { results, n: html.length, st: r.status });
+        return json(req, { results, n: html.length, st: r.status, i: html.indexOf('sNameI19'), sample: results.length ? '' : html.slice(html.indexOf('tabs/songs/') - 200, html.indexOf('tabs/songs/') + 700) });
       }
 
       if (p === '/status' && req.method === 'GET') {
