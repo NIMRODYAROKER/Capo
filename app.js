@@ -568,8 +568,12 @@
         if (v.length < 2) { closeSugg(); return; }
         const n = ++reqN;
         timer = setTimeout(() => {
-          fetch('https://itunes.apple.com/search?media=music&entity=song&limit=10&country=IL&term=' + encodeURIComponent(v))
-            .then(r => r.json()).catch(() => webSongs(v)).then(d => {
+          fetch(API + '/suggest?q=' + encodeURIComponent(v), { cache: 'no-store' })
+            .then(r => { if (!r.ok) throw 0; return r.json(); })
+            .then(d => d.results.map(x => ({ trackName: x.title, artistName: x.artist })))
+            .then(results => ({ results }))
+            .catch(() => fetch('https://itunes.apple.com/search?media=music&entity=song&limit=10&country=IL&term=' + encodeURIComponent(v)).then(r => r.json()))
+            .catch(() => webSongs(v)).then(d => {
               if (n !== reqN) return;
               const seen = new Set();
               const web = [];

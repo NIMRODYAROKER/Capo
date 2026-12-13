@@ -120,6 +120,17 @@ export default {
     try {
       if (p === '/' && req.method === 'GET') return json(req, { app: 'capo', ok: true });
 
+      // הצעות לשמות שירים מהאינטרנט (iTunes) עבור שורת החיפוש
+      if (p === '/suggest' && req.method === 'GET') {
+        if (!origin || !ORIGINS.includes(origin)) return err(req, 'forbidden', 403);
+        const q = String(url.searchParams.get('q') || '').trim().slice(0, 80);
+        if (q.length < 2) return json(req, { results: [] });
+        const r = await fetch('https://itunes.apple.com/search?media=music&entity=song&limit=12&country=IL&term=' + encodeURIComponent(q), { cf: { cacheTtl: 3600 } });
+        const d = r.ok ? await r.json() : { results: [] };
+        const results = (d.results || []).map(x => ({ title: String(x.trackName || ''), artist: String(x.artistName || '') })).filter(x => x.title);
+        return json(req, { results });
+      }
+
       if (p === '/status' && req.method === 'GET') {
         const r = await env.DB.prepare('SELECT COUNT(*) n FROM users').first();
         return json(req, { canRegister: r.n === 0 });
