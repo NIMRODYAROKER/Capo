@@ -33,9 +33,27 @@
     return chords > 0 && other === 0;
   }
 
+  /* performance notes written into the song: "CHORUS: TOGETHER (Different lyrics at the same time...)", "(repeat x2)", "Play twice" */
+  const SEC_WORD = '(?:intro|verse|chorus|pre-?chorus|bridge|outro|interlude|solo|instrumental|hook|refrain|coda|ending|פתיחה|בית|פזמון|מעבר|גשר|סיום|סולו|אינטרו|ברידג\'|קודה|פרי ?פזמון)';
+  const NOTE_WORDS = /\b(together|same time|at once|simultaneous\w*|follow|repeat\w*|lyrics|both|other|twice|times|x\s?\d|\d\s?x|play\w*|sing\w*|strum\w*|hum\w*|whistl\w*|instrumental|tacet|let ring|ad lib|fade\w*|optional|version|key change|half step|capo|tuning|end|then|last|first|second|third|all)\b|ביחד|פעמיים|חוזר|חזרה|לנגן|לשיר|בפעם|בסוף/i;
+  function isNote(t) {
+    t = (t || '').trim();
+    if (!t) return false;
+    const lab = t.match(new RegExp('^[\\[(]?\\s*' + SEC_WORD + '\\s*\\d*\\s*[\\])]?\\s*[:\\-–—]\\s*(.+)$', 'i'));
+    if (lab) {
+      const rest = lab[1];
+      if (/[()\[\]]/.test(rest) || NOTE_WORDS.test(rest) || (/[A-Z]{3,}/.test(rest) && rest === rest.toUpperCase())) return true;
+    }
+    if (new RegExp('^[\\[(]?\\s*' + SEC_WORD + '\\s*\\d*\\s*[\\])]?\\s*(x\\s?\\d+|\\d+\\s?x|\\(.*\\))(\\s*\\(.*\\))?\\s*:?$', 'i').test(t)) return true;
+    if (/^[\[(].*[\])]$/.test(t) && NOTE_WORDS.test(t) && t.split(/\s+/).length >= 2) return true;
+    if (/^(repeat|play|sing|strum|same|then|last time|\d+(st|nd|rd|th) time|x\d|\d+x)\b/i.test(t) && t.split(/\s+/).length <= 10 && !/[.?!,]$/.test(t) && NOTE_WORDS.test(t.replace(/^\S+/, ''))) return true;
+    return false;
+  }
+
   function isJunk(line) {
     const t = line.trim();
     if (!t) return false;
+    if (isNote(t)) return true;
     const low = t.toLowerCase();
     if (/https?:|www\.|\.com\b|\.co\.il\b|@/.test(low)) return true;
     if (/^[\d\s.,:/|\-+()%×x]+$/i.test(t)) return true; // numbers only
@@ -677,7 +695,7 @@
         const e = b[i];
         if (isRowE(e) || !e.lyric) { out.push(e); continue; }
         let t = e.lyric.replace(/\s*\((fade|fade out)\)\s*$/i, '').replace(/\s+$/, '');
-        if (!t.trim() || LABEL_LINE.test(t.trim()) || SECTION.test(t.trim()) || BRACKET.test(t.trim()) || isTabLine(t.trim())) continue;
+        if (!t.trim() || LABEL_LINE.test(t.trim()) || isNote(t) || SECTION.test(t.trim()) || BRACKET.test(t.trim()) || isTabLine(t.trim())) continue;
         if (isChordLine(t)) {
           const ch = chordsOf(t), nx = b[i + 1];
           if (!ch.length) continue;
@@ -809,6 +827,23 @@
     return Object.assign({}, song, { blocks });
   }
 
+  /* saved songs: take out performance-note lines; chords that sat over them stay as a chord row */
+  function dropNotes(song) {
+    if (!song || !song.blocks) return null;
+    let hit = false;
+    const blocks = song.blocks.map(b => {
+      const out = [];
+      b.forEach(e => {
+        if (!e.lyric || e.row || !isNote(e.lyric)) { out.push(e); return; }
+        hit = true;
+        const ch = (e.chords || []).filter(c => !c.f).slice().sort((x, y) => x.col - y.col);
+        if (ch.length) out.push({ chords: ch.map((c, n) => ({ c: c.c, col: n })), lyric: null, row: true });
+      });
+      return out;
+    }).filter(b => b.length);
+    return hit ? Object.assign({}, song, { blocks }) : null;
+  }
+
   /* rebuild a saved song's lines from a known layout (words per line; "+" = chords after the last word belong to this line; "b" = gap) */
   function songTokens(song) {
     const out = [];
@@ -926,6 +961,6 @@
     }));
     return hit ? Object.assign({}, song, { blocks }) : null;
   }
-  const api = { dropNamed, dropNamedSong, fromMarkers, tidy, polish, fill, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
+  const api = { isNote, dropNotes, dropNamed, dropNamedSong, fromMarkers, tidy, polish, fill, detectMeta: (t) => detectMeta(norm(t || '').split(/\r?\n/).map(norm)), clean, isWordPerLine, repair, relayout, applyMap, fromHtml, findCapo, toText, transposeChord, usesFlats, stats, isChordLine, isJunk, lettersOnly };
   if (typeof module !== 'undefined') module.exports = api; else root.CapoEngine = api;
 })(this);

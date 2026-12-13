@@ -94,6 +94,15 @@
       x.fixes = (x.fixes || []).concat('named-1'); named = true;
     });
     if (named) save();
+    // notes written into saved songs, like "CHORUS: TOGETHER (Different lyrics...)": take them out
+    let noted = false;
+    db.songs.forEach(x => {
+      if (!x.song || (x.fixes || []).includes('notes-1')) return;
+      const s2 = E.dropNotes(x.song);
+      if (s2) x.song = s2;
+      x.fixes = (x.fixes || []).concat('notes-1'); noted = true;
+    });
+    if (noted) save();
     dedupe();
     // songs saved before the line fix (one word per line): rebuild them
     let fixed = false;
